@@ -40,11 +40,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Weatherproofness', value: 'IPX4 seam-bound with YKK AquaGuard' },
       { label: 'Warranty', value: '5-Year KOVA Hardware Guarantee' },
     ],
-    images: [
-      '/images/backpack-obsidian.jpg',
-      '/images/backpack-sand.jpg',
-      '/images/backpack-grid.jpg',
-    ],
+    images: ['/images/backpack-obsidian.jpg'],
     colors: [
       { id: 'obsidian', name: 'Obsidian Matte', hex: '#181817', image: '/images/backpack-obsidian.jpg' },
       { id: 'slate', name: 'Deep Slate', hex: '#2B313B', image: '/images/colorways/monolith-slate.jpg' },
@@ -97,7 +93,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Weight', value: '340 g' },
       { label: 'Tablet Fit', value: 'Fits iPad Mini / 11" iPad Pro (7L)' },
     ],
-    images: ['/images/backpack-grid.jpg', '/images/backpack-obsidian.jpg'],
+    images: ['/images/backpack-grid.jpg'],
     colors: [
       { id: 'obsidian', name: 'Obsidian Matte', hex: '#181817' },
       { id: 'moss', name: 'Deep Moss', hex: '#3E5641' },
@@ -143,7 +139,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Weight', value: '1.05 kg' },
       { label: 'Origin', value: 'Designed in Lagos' },
     ],
-    images: ['/images/backpack-grid.jpg', '/images/backpack-sand.jpg'],
+    images: ['/images/backpack-grid.jpg'],
     colors: [
       { id: 'obsidian', name: 'Obsidian Matte', hex: '#181817' },
       { id: 'slate', name: 'Storm Slate', hex: '#38414A' },
@@ -175,7 +171,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Capacity', value: '22L' },
       { label: 'Weight', value: '790 g' },
     ],
-    images: ['/images/backpack-sand.jpg', '/images/backpack-obsidian.jpg'],
+    images: ['/images/backpack-sand.jpg'],
     colors: [
       { id: 'midnight', name: 'Midnight Navy', hex: '#1F2633', image: '/images/backpack-sand.jpg' },
       { id: 'obsidian', name: 'Obsidian', hex: '#141413', image: '/images/colorways/kinto-obsidian.jpg' },
@@ -218,7 +214,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Weight', value: '365 g (Size M)' },
       { label: 'Fit', value: 'Architectural Tailored — true to size' },
     ],
-    images: ['/images/shell-jacket.jpg', '/images/coat-editorial.jpg'],
+    images: ['/images/shell-jacket.jpg'],
     colors: [
       { id: 'obsidian', name: 'Obsidian', hex: '#141413' },
       { id: 'moss', name: 'Deep Moss', hex: '#3E5641' },
@@ -265,7 +261,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Fiber Micron', value: '19.5 µm Extrafine Merino' },
       { label: 'Fit', value: 'Relaxed Structured' },
     ],
-    images: ['/images/knit-sweater.jpg', '/images/coat-editorial.jpg'],
+    images: ['/images/knit-sweater.jpg'],
     colors: [
       { id: 'heather', name: 'Slate Heather', hex: '#7A766F', image: '/images/knit-sweater.jpg' },
       { id: 'obsidian', name: 'Obsidian', hex: '#1C1C1B', image: '/images/colorways/merino-obsidian.jpg' },
@@ -308,7 +304,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Water Resistance', value: '15,000 mm column' },
       { label: 'Length', value: 'Mid-thigh / Knee architectural cut' },
     ],
-    images: ['/images/coat-editorial.jpg', '/images/shell-jacket.jpg'],
+    images: ['/images/placeholder-solstice-overcoat.jpg'],
     colors: [
       { id: 'obsidian', name: 'Charcoal Obsidian', hex: '#1E1E1D' },
       { id: 'ochre', name: 'Signal Ochre', hex: '#C45A32' },
@@ -354,10 +350,10 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Luminous Flux', value: '850 lm Max · Flicker-free' },
       { label: 'Weight', value: '2.4 kg weighted steel base' },
     ],
-    images: ['/images/desk-lamp.jpg', '/images/lamp-minimal.jpg', '/images/desk-oak.jpg'],
+    images: ['/images/desk-lamp.jpg'],
     colors: [
       { id: 'obsidian', name: 'Anodized Obsidian', hex: '#191918', image: '/images/desk-lamp.jpg' },
-      { id: 'graphite', name: 'Matte Graphite', hex: '#4B4E52', image: '/images/lamp-minimal.jpg' },
+      { id: 'graphite', name: 'Matte Graphite', hex: '#4B4E52' },
     ],
     sizes: [
       { id: 'desk', label: 'Desk Edition', detail: 'Height 54 cm · Weighted Base' },
@@ -394,7 +390,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Mat Dimensions', value: '80 × 36 cm (Large) / 65 × 30 cm (Compact)' },
       { label: 'Anchor Weight', value: '410 g' },
     ],
-    images: ['/images/desk-oak.jpg', '/images/desk-setup.jpg'],
+    images: ['/images/placeholder-datum-folio.jpg'],
     colors: [
       { id: 'ash', name: 'Ash Stone', hex: '#9A968E' },
       { id: 'obsidian', name: 'Charcoal', hex: '#232322' },
@@ -430,7 +426,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Dimensions', value: 'Height 49 cm · Shade Ø 18 cm' },
       { label: 'Cord Length', value: '2.2 m braided textile' },
     ],
-    images: ['/images/lamp-minimal.jpg', '/images/desk-lamp.jpg'],
+    images: ['/images/lamp-minimal.jpg'],
     colors: [
       { id: 'graphite', name: 'Matte Graphite', hex: '#444649', image: '/images/lamp-minimal.jpg' },
       { id: 'obsidian', name: 'Obsidian', hex: '#141413', image: '/images/colorways/radius-obsidian.jpg' },
@@ -469,7 +465,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Movement', value: 'Swiss Ronda 715 Quartz (5-yr battery)' },
       { label: 'Water Resistance', value: '10 ATM / 100 meters' },
     ],
-    images: ['/images/watch-studio.jpg', '/images/desk-oak.jpg'],
+    images: ['/images/watch-studio.jpg'],
     colors: [
       { id: 'alabaster', name: 'Alabaster / Obsidian', hex: '#EAE7DF' },
       { id: 'titanium', name: 'Raw Titanium', hex: '#8F9194' },
@@ -552,7 +548,7 @@ export const MOCK_PRODUCTS: Product[] = [
       { label: 'Dimensions', value: '24 × 14 × 5 cm' },
       { label: 'Weight', value: '260 g' },
     ],
-    images: ['/images/travel-hero.jpg', '/images/leather-wallet.jpg'],
+    images: ['/images/placeholder-flight-kit.jpg'],
     colors: [
       { id: 'obsidian', name: 'Obsidian', hex: '#141413' },
       { id: 'terracotta', name: 'Terracotta', hex: '#C45A32' },

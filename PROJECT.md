@@ -120,9 +120,10 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 3. Backend foundation
 4. Core backend modules
 5. Frontend integration
-6. Payments and admin
-7. Quality assurance
-8. Deployment preparation (no deploy without approval)
+6. Admin
+7. Payments (decided 2026-12-10: payment provider integration is the last step)
+8. Quality assurance
+9. Deployment preparation (no deploy without approval)
 
 ## 9. Completed tasks
 
@@ -139,6 +140,7 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 - 2026-12-10: **Payment methods** changed to Card / Bank Transfer / USSD (Nigeria) and Card (abroad). Raw card inputs removed: the provider's hosted window will collect card details, so KOVA never handles card numbers.
 - 2026-12-10: **Accounts fixed.** New accounts no longer inherit the demo member's orders, address and phone. Sample data belongs to the demo member only; orders placed at checkout are stored per member. Profile has an editable Delivery Address card (empty state + form); checkout pre-fills from it and can save/update it.
 - 2026-12-10: **Colour swatches.** Swatch taps now change the photo on cards and the product page, and the card shows the colour name. Colourway photos made by recolouring only the product in existing photos: Monolith (Deep Slate, Limestone), Kinto (Obsidian), Merino (Obsidian, Raw Oat), Radius (Obsidian). Others still need real photos per colour (see Known gaps).
+- 2026-12-10: **Product photos cleaned up.** Galleries now show only photos of that product (they had been sharing other products' and editorial shots). Atelier's Matte Graphite no longer points at the Radius lamp photo. Solstice Overcoat, Datum Folio and Long-Haul Flight Kit had no real photo (street scene, laptop, plane wing); they now show a branded 'Photo coming soon' card until product photos are supplied.
 - 2026-12-10: **Naming:** "Bag" used everywhere; route renamed `/bag` (`/cart` redirects).
 - 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
 
@@ -155,7 +157,7 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 ## 11. Known bugs / gaps
 
 - No cart or wishlist service: both live only in localStorage until the backend exists.
-- Colourway photos missing for: Transit sling, Archive rolltop, Aero shell (Moss, Clay), Solstice overcoat, Datum folio, Field timepiece, Bridle folio, Flight kit. Their photos are scene shots or multi-item shots, so recolouring is not reliable. Needs product photography per colour.
+- **Product photos needed:** Solstice Overcoat, Datum Workstation Folio, Long-Haul Flight Kit (no photo at all). Colourway photos missing for: Transit sling (Deep Moss), Archive rolltop (Storm Slate), Aero shell (Deep Moss, Warm Clay), Solstice (Signal Ochre), Atelier lamp (Matte Graphite), Datum (Charcoal), Field timepiece (Raw Titanium), Flight kit (Terracotta). Their photos are scene shots or multi-item shots, so recolouring is not reliable. Needs product photography per colour.
 - Wishlist is stored per browser, not per member, until the backend exists.
 - Cart totals, shipping and tax are computed in the browser. The backend must recompute them (brief rule).
 - No lint script (ESLint not set up).

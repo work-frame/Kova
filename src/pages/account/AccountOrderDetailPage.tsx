@@ -53,31 +53,31 @@ export function AccountOrderDetailPage() {
     <div className="space-y-6">
       <Link
         to="/account/orders"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#57554F] hover:text-[#141413]"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b5b2a8] hover:text-[#f3f1ea]"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
         <span>Back to Orders</span>
       </Link>
 
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2DFD7] pb-5">
+      <div className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[rgba(243,241,234,0.1)] pb-5">
           <div>
             <div className="flex items-center gap-3">
-              <h2 className="font-mono text-lg font-semibold text-[#141413]">
+              <h2 className="font-mono text-lg font-semibold text-[#f3f1ea]">
                 {order.orderNumber}
               </h2>
               <Badge variant="dark">
                 <span className="capitalize">{order.status}</span>
               </Badge>
             </div>
-            <p className="mt-1 text-xs text-[#8A867E]">
+            <p className="mt-1 text-xs text-[#807f78]">
               Placed on {formatDate(order.createdAt)}
             </p>
           </div>
           {order.shippingMethod.trackingNumber && (
-            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2 text-xs">
-              <span className="text-[#8A867E]">Tracking: </span>
-              <span className="font-mono font-medium text-[#141413]">
+            <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] px-3.5 py-2 text-xs">
+              <span className="text-[#807f78]">Tracking: </span>
+              <span className="font-mono font-medium text-[#f3f1ea]">
                 {order.shippingMethod.trackingNumber}
               </span>
             </div>
@@ -86,25 +86,25 @@ export function AccountOrderDetailPage() {
 
         {/* Timeline */}
         <div>
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E] mb-4">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78] mb-4">
             Fulfillment Timeline
           </h3>
           <ol className="space-y-4">
             {order.timeline.map((step, idx) => (
               <li key={idx} className="flex items-start gap-3">
                 {step.completed ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2D6A4F]" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#6fcf97]" />
                 ) : (
-                  <Circle className="mt-0.5 h-4 w-4 shrink-0 text-[#CBC7BD]" />
+                  <Circle className="mt-0.5 h-4 w-4 shrink-0 text-[#807f78]" />
                 )}
                 <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                   <div>
-                    <p className="text-sm font-medium text-[#141413]">
+                    <p className="text-sm font-medium text-[#f3f1ea]">
                       {step.status}
                     </p>
-                    <p className="text-xs text-[#57554F]">{step.description}</p>
+                    <p className="text-xs text-[#b5b2a8]">{step.description}</p>
                   </div>
-                  <span className="font-mono text-[11px] text-[#8A867E]">
+                  <span className="font-mono text-[11px] text-[#807f78]">
                     {step.timestamp}
                   </span>
                 </div>
@@ -114,12 +114,12 @@ export function AccountOrderDetailPage() {
         </div>
 
         {/* Shipping & Payment */}
-        <div className="grid grid-cols-1 gap-6 border-t border-[#E2DFD7] pt-6 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 border-t border-[rgba(243,241,234,0.1)] pt-6 sm:grid-cols-2">
           <div>
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
               Shipping Address
             </h3>
-            <address className="mt-2 not-italic text-sm text-[#141413] leading-relaxed">
+            <address className="mt-2 not-italic text-sm text-[#f3f1ea] leading-relaxed">
               {order.shippingAddress.firstName} {order.shippingAddress.lastName}
               <br />
               {order.shippingAddress.addressLine1}
@@ -133,11 +133,11 @@ export function AccountOrderDetailPage() {
 
           <div className="space-y-3">
             <div>
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
                 Courier
               </h3>
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-[#141413]">
-                <Truck className="h-4 w-4 text-[#57554F]" />
+              <p className="mt-1 flex items-center gap-1.5 text-sm text-[#f3f1ea]">
+                <Truck className="h-4 w-4 text-[#b5b2a8]" />
                 <span>
                   {order.shippingMethod.name} (Est.{' '}
                   {order.shippingMethod.estimatedDelivery})
@@ -145,10 +145,10 @@ export function AccountOrderDetailPage() {
               </p>
             </div>
             <div>
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
                 Payment
               </h3>
-              <p className="mt-1 text-sm text-[#141413]">
+              <p className="mt-1 text-sm text-[#f3f1ea]">
                 {order.paymentSummary.methodLabel}
               </p>
             </div>
@@ -156,11 +156,11 @@ export function AccountOrderDetailPage() {
         </div>
 
         {/* Items */}
-        <div className="border-t border-[#E2DFD7] pt-6">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E] mb-3">
+        <div className="border-t border-[rgba(243,241,234,0.1)] pt-6">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78] mb-3">
             Items
           </h3>
-          <ul className="divide-y divide-[#EAE7DF]">
+          <ul className="divide-y divide-[rgba(243,241,234,0.1)]">
             {order.items.map((item) => (
               <li
                 key={item.sku}
@@ -173,40 +173,40 @@ export function AccountOrderDetailPage() {
                   <img
                     src={item.image}
                     alt={item.name}
-                    className="h-14 w-12 rounded-xl border border-[#E2DFD7] bg-[#F2F0EB] object-cover shrink-0"
+                    className="h-14 w-12 rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] object-cover shrink-0"
                   />
                   <div className="min-w-0">
-                    <p className="truncate font-display text-sm font-medium text-[#141413] group-hover:underline">
+                    <p className="truncate font-sans font-semibold tracking-[-0.01em] text-sm text-[#f3f1ea] group-hover:underline">
                       {item.name}
                     </p>
-                    <p className="text-xs text-[#57554F]">
+                    <p className="text-xs text-[#b5b2a8]">
                       {item.colorName} · {item.sizeLabel} · Qty {item.quantity}
                     </p>
                   </div>
                 </Link>
-                <span className="font-mono text-sm font-medium text-[#141413] tabular-nums">
+                <span className="font-mono text-sm font-medium text-[#f3f1ea] tabular-nums">
                   {formatCurrency(item.totalPrice)}
                 </span>
               </li>
             ))}
           </ul>
 
-          <dl className="mt-4 space-y-2 border-t border-[#E2DFD7] pt-4 text-sm">
-            <div className="flex justify-between text-[#57554F]">
+          <dl className="mt-4 space-y-2 border-t border-[rgba(243,241,234,0.1)] pt-4 text-sm">
+            <div className="flex justify-between text-[#b5b2a8]">
               <dt>Subtotal</dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrency(order.subtotal)}
               </dd>
             </div>
             {order.discountAmount > 0 && (
-              <div className="flex justify-between text-[#2D6A4F]">
+              <div className="flex justify-between text-[#6fcf97]">
                 <dt>Discount</dt>
                 <dd className="font-mono tabular-nums">
                   -{formatCurrency(order.discountAmount)}
                 </dd>
               </div>
             )}
-            <div className="flex justify-between text-[#57554F]">
+            <div className="flex justify-between text-[#b5b2a8]">
               <dt>Shipping</dt>
               <dd className="font-mono tabular-nums">
                 {order.shippingCost === 0
@@ -214,13 +214,13 @@ export function AccountOrderDetailPage() {
                   : formatCurrency(order.shippingCost)}
               </dd>
             </div>
-            <div className="flex justify-between text-[#57554F]">
+            <div className="flex justify-between text-[#b5b2a8]">
               <dt>Tax</dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrency(order.taxAmount)}
               </dd>
             </div>
-            <div className="flex justify-between border-t border-[#E2DFD7] pt-3 text-base font-semibold text-[#141413]">
+            <div className="flex justify-between border-t border-[rgba(243,241,234,0.1)] pt-3 text-base font-semibold text-[#f3f1ea]">
               <dt>Total</dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrency(order.total)}

@@ -77,8 +77,8 @@ export function CartPage() {
         items={[{ label: 'Home', to: '/' }, { label: 'Shopping Bag' }]}
       />
 
-      <div className="mt-5 border-b border-[#E2DFD7] pb-6">
-        <h1 className="font-display text-3xl font-semibold tracking-tight text-[#141413]">
+      <div className="mt-5 border-b border-[rgba(243,241,234,0.1)] pb-6">
+        <h1 className="font-display uppercase leading-[0.95] text-4xl sm:text-5xl tracking-[-0.01em] text-[#f3f1ea]">
           Shopping Bag
         </h1>
       </div>
@@ -103,9 +103,9 @@ export function CartPage() {
           {/* Line Items */}
           <div className="lg:col-span-8 space-y-6">
             {/* Free shipping bar */}
-            <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4">
-              <div className="flex items-center gap-2.5 text-sm font-medium text-[#141413]">
-                <Truck className="h-4 w-4 text-[#C45A32]" />
+            <div className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-4">
+              <div className="flex items-center gap-2.5 text-sm font-medium text-[#f3f1ea]">
+                <Truck className="h-4 w-4 text-[#ff3b1d]" />
                 {summary.amountToFreeShipping === 0 ? (
                   <span>Complimentary insured shipping unlocked.</span>
                 ) : (
@@ -118,16 +118,16 @@ export function CartPage() {
                   </span>
                 )}
               </div>
-              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#EAE7DF]">
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#1d1d22]">
                 <div
-                  className="h-full rounded-full bg-[#141413] transition-all duration-300"
+                  className="h-full rounded-full bg-[#ff3b1d] transition-all duration-300"
                   style={{ width: `${freeShippingPct}%` }}
                 />
               </div>
             </div>
 
             {/* Items list */}
-            <div className="divide-y divide-[#E2DFD7] rounded-2xl border border-[#E2DFD7] bg-white px-5 sm:px-6">
+            <div className="divide-y divide-[rgba(243,241,234,0.1)] rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] px-5 sm:px-6">
               {items.map((item) => (
                 <div
                   key={item.id}
@@ -135,7 +135,7 @@ export function CartPage() {
                 >
                   <Link
                     to={`/product/${item.slug}`}
-                    className="h-28 w-24 shrink-0 overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#F2F0EB]"
+                    className="h-28 w-24 shrink-0 overflow-hidden rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b]"
                   >
                     <img
                       src={item.image}
@@ -146,16 +146,16 @@ export function CartPage() {
 
                   <div className="flex flex-1 flex-col justify-between gap-4 sm:flex-row sm:items-center">
                     <div className="space-y-1">
-                      <p className="font-mono text-[11px] uppercase tracking-wider text-[#8A867E]">
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-[#807f78]">
                         {item.categoryName} · {item.sku}
                       </p>
                       <Link
                         to={`/product/${item.slug}`}
-                        className="font-display text-base font-semibold text-[#141413] hover:underline"
+                        className="font-sans font-semibold tracking-[-0.01em] text-base text-[#f3f1ea] hover:underline"
                       >
                         {item.name}
                       </Link>
-                      <div className="flex items-center gap-2 text-xs text-[#57554F]">
+                      <div className="flex items-center gap-2 text-xs text-[#b5b2a8]">
                         <span
                           className="h-3 w-3 rounded-full border border-black/15"
                           style={{ backgroundColor: item.colorHex }}
@@ -171,7 +171,7 @@ export function CartPage() {
                           onClick={() =>
                             handleMoveToWishlist(item.id, item.productId, item.name)
                           }
-                          className="inline-flex items-center gap-1 text-[#57554F] hover:text-[#141413] cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[#b5b2a8] hover:text-[#f3f1ea] cursor-pointer"
                         >
                           <Bookmark className="h-3.5 w-3.5" />
                           <span>Save to Wishlist</span>
@@ -179,7 +179,7 @@ export function CartPage() {
                         <button
                           type="button"
                           onClick={() => removeItem(item.id)}
-                          className="inline-flex items-center gap-1 text-[#57554F] hover:text-[#B91C1C] cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[#b5b2a8] hover:text-[#ff6b5b] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Remove</span>
@@ -188,7 +188,7 @@ export function CartPage() {
                     </div>
 
                     <div className="flex items-center justify-between gap-6 sm:flex-col sm:items-end">
-                      <span className="font-mono text-base font-semibold text-[#141413] tabular-nums">
+                      <span className="font-mono text-base font-semibold text-[#f3f1ea] tabular-nums">
                         {formatCurrency(item.unitPrice * item.quantity)}
                       </span>
                       <QuantitySelector
@@ -206,15 +206,15 @@ export function CartPage() {
 
           {/* Order Summary */}
           <aside className="lg:col-span-4">
-            <div className="sticky top-24 rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-6">
-              <h2 className="font-display text-lg font-semibold text-[#141413]">
+            <div className="sticky top-24 rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-6">
+              <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
                 Order Summary
               </h2>
 
               {/* Promo Code */}
               {promo ? (
                 <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
-                  <div className="flex items-center gap-2 text-[#2D6A4F]">
+                  <div className="flex items-center gap-2 text-[#6fcf97]">
                     <Tag className="h-3.5 w-3.5" />
                     <span className="font-mono font-semibold">{promo.code}</span>
                     <span>(-{promo.discountPercent}%)</span>
@@ -223,7 +223,7 @@ export function CartPage() {
                     type="button"
                     onClick={removePromoCode}
                     aria-label="Remove promo code"
-                    className="text-[#57554F] hover:text-[#141413] cursor-pointer"
+                    className="text-[#b5b2a8] hover:text-[#f3f1ea] cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -249,15 +249,15 @@ export function CartPage() {
                 </form>
               )}
 
-              <dl className="space-y-3 border-t border-[#E2DFD7] pt-4 text-sm">
+              <dl className="space-y-3 border-t border-[rgba(243,241,234,0.1)] pt-4 text-sm">
                 <div className="flex justify-between">
-                  <dt className="text-[#57554F]">Subtotal</dt>
-                  <dd className="font-mono text-[#141413] tabular-nums">
+                  <dt className="text-[#b5b2a8]">Subtotal</dt>
+                  <dd className="font-mono text-[#f3f1ea] tabular-nums">
                     {formatCurrency(summary.subtotal)}
                   </dd>
                 </div>
                 {summary.discountAmount > 0 && (
-                  <div className="flex justify-between text-[#2D6A4F]">
+                  <div className="flex justify-between text-[#6fcf97]">
                     <dt>Discount ({promo?.code})</dt>
                     <dd className="font-mono tabular-nums">
                       -{formatCurrency(summary.discountAmount)}
@@ -265,20 +265,20 @@ export function CartPage() {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <dt className="text-[#57554F]">Estimated Shipping</dt>
-                  <dd className="font-mono text-[#141413] tabular-nums">
+                  <dt className="text-[#b5b2a8]">Estimated Shipping</dt>
+                  <dd className="font-mono text-[#f3f1ea] tabular-nums">
                     {summary.shippingCost === 0
                       ? 'Complimentary'
                       : formatCurrency(summary.shippingCost)}
                   </dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-[#57554F]">Estimated Tax (8.5%)</dt>
-                  <dd className="font-mono text-[#141413] tabular-nums">
+                  <dt className="text-[#b5b2a8]">Estimated Tax (8.5%)</dt>
+                  <dd className="font-mono text-[#f3f1ea] tabular-nums">
                     {formatCurrency(summary.taxAmount)}
                   </dd>
                 </div>
-                <div className="flex justify-between border-t border-[#E2DFD7] pt-3 text-base font-semibold text-[#141413]">
+                <div className="flex justify-between border-t border-[rgba(243,241,234,0.1)] pt-3 text-base font-semibold text-[#f3f1ea]">
                   <dt>Estimated Total</dt>
                   <dd className="font-mono tabular-nums">
                     {formatCurrency(summary.total)}
@@ -295,7 +295,7 @@ export function CartPage() {
                 Proceed to Checkout
               </Button>
 
-              <p className="text-center text-xs text-[#8A867E]">
+              <p className="text-center text-xs text-[#807f78]">
                 30-day complimentary returns · 5-year hardware warranty
               </p>
             </div>

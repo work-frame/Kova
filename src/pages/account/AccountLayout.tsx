@@ -25,14 +25,14 @@ export function AccountLayout() {
   if (!isAuthenticated && !isWishlistRoute) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 sm:px-6 text-center space-y-6">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#E2DFD7] bg-white">
-          <UserIcon className="h-6 w-6 text-[#141413]" />
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114]">
+          <UserIcon className="h-6 w-6 text-[#f3f1ea]" />
         </div>
         <div>
-          <h1 className="font-display text-2xl font-semibold text-[#141413]">
+          <h1 className="font-display uppercase tracking-[-0.01em] leading-[0.95] text-4xl sm:text-5xl text-[#f3f1ea]">
             Member Account Access
           </h1>
-          <p className="mt-2 text-sm text-[#57554F]">
+          <p className="mt-2 text-sm text-[#b5b2a8]">
             Sign in to view your order history, serialized hardware warranties,
             and studio shipping addresses.
           </p>
@@ -55,12 +55,12 @@ export function AccountLayout() {
         items={[{ label: 'Home', to: '/' }, { label: 'Account' }]}
       />
 
-      <div className="mt-5 flex flex-col gap-4 border-b border-[#E2DFD7] pb-6 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mt-5 flex flex-col gap-4 border-b border-[rgba(243,241,234,0.1)] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#141413]">
+          <h1 className="font-display uppercase leading-[0.95] text-4xl sm:text-5xl tracking-[-0.01em] text-[#f3f1ea]">
             {user ? `Hello, ${user.firstName}` : 'Saved Wishlist'}
           </h1>
-          <p className="mt-1 text-sm text-[#57554F]">
+          <p className="mt-1 text-sm text-[#b5b2a8]">
             {user
               ? `${user.email} · Member Account`
               : 'Sign in anytime to sync saved objects across devices.'}
@@ -100,8 +100,8 @@ export function AccountLayout() {
                 cn(
                   'inline-flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
                   isActive
-                    ? 'border-[#141413] bg-[#141413] text-white'
-                    : 'border-[#E2DFD7] bg-white text-[#57554F]'
+                    ? 'border-[#f3f1ea] bg-[#f3f1ea] text-[#08080a]'
+                    : 'border-[rgba(243,241,234,0.1)] bg-[#111114] text-[#b5b2a8]'
                 )
               }
             >
@@ -117,7 +117,7 @@ export function AccountLayout() {
         <aside className="hidden lg:block lg:col-span-3">
           <nav
             aria-label="Account sections"
-            className="sticky top-24 rounded-2xl border border-[#E2DFD7] bg-white p-3 space-y-1"
+            className="sticky top-24 rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3 space-y-1"
           >
             {ACCOUNT_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -130,8 +130,8 @@ export function AccountLayout() {
                     cn(
                       'flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-colors',
                       isActive
-                        ? 'bg-[#141413] text-[#FAF9F6]'
-                        : 'text-[#57554F] hover:bg-[#F2F0EB] hover:text-[#141413]'
+                        ? 'bg-[#f3f1ea] text-[#08080a]'
+                        : 'text-[#b5b2a8] hover:bg-[#17171b] hover:text-[#f3f1ea]'
                     )
                   }
                 >

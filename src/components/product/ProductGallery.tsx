@@ -111,7 +111,7 @@ export function ProductGallery({
                   aria-label={`Go to image ${idx + 1}`}
                   className={cn(
                     'h-1.5 rounded-full transition-all',
-                    idx === selectedIndex ? 'w-4 bg-[#ff3b1d]' : 'w-1.5 bg-white/40'
+                    idx === selectedIndex ? 'w-4 bg-[#ff3b1d]' : 'w-1.5 bg-[#111114]/40'
                   )}
                 />
               ))}

@@ -26,7 +26,7 @@ export function AccountWishlistPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="font-display text-xl font-semibold text-[#141413]">
+        <h2 className="font-display uppercase tracking-[-0.01em] text-xl text-[#f3f1ea]">
           Saved Wishlist ({wishlistIds.length})
         </h2>
       </div>

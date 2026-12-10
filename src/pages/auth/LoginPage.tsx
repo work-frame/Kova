@@ -56,7 +56,7 @@ export function LoginPage() {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#B91C1C]"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#ff6b5b]"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{error}</span>
@@ -87,7 +87,7 @@ export function LoginPage() {
               type="button"
               onClick={() => setShowPassword((p) => !p)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="p-1 text-[#8A867E] hover:text-[#141413] cursor-pointer"
+              className="p-1 text-[#807f78] hover:text-[#f3f1ea] cursor-pointer"
             >
               {showPassword ? (
                 <EyeOff className="h-4 w-4" />
@@ -99,18 +99,18 @@ export function LoginPage() {
         />
 
         <div className="flex items-center justify-between text-xs">
-          <label className="flex items-center gap-2 text-[#57554F] cursor-pointer">
+          <label className="flex items-center gap-2 text-[#b5b2a8] cursor-pointer">
             <input
               type="checkbox"
               checked={rememberMe}
               onChange={(e) => setRememberMe(e.target.checked)}
-              className="h-4 w-4 rounded border-[#CBC7BD] accent-[#141413]"
+              className="h-4 w-4 rounded border-[rgba(243,241,234,0.22)] accent-[#ff3b1d]"
             />
             <span>Keep me signed in</span>
           </label>
           <Link
             to="/forgot-password"
-            className="font-medium text-[#141413] hover:text-[#C45A32]"
+            className="font-medium text-[#f3f1ea] hover:text-[#ff6a3d]"
           >
             Forgot password?
           </Link>
@@ -123,10 +123,10 @@ export function LoginPage() {
 
       <div className="relative py-1">
         <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t border-[#E2DFD7]" />
+          <span className="w-full border-t border-[rgba(243,241,234,0.1)]" />
         </div>
         <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
-          <span className="bg-[#FAF9F6] px-3 text-[#8A867E]">
+          <span className="bg-[#17171b] px-3 text-[#807f78]">
             Frontend Preview
           </span>
         </div>
@@ -136,11 +136,11 @@ export function LoginPage() {
         Continue as Demo Member (Clara Vance)
       </Button>
 
-      <p className="text-center text-sm text-[#57554F]">
+      <p className="text-center text-sm text-[#b5b2a8]">
         New to KOVA?{' '}
         <Link
           to="/register"
-          className="font-medium text-[#141413] underline underline-offset-4 hover:text-[#C45A32]"
+          className="font-medium text-[#f3f1ea] underline underline-offset-4 hover:text-[#ff6a3d]"
         >
           Create an account
         </Link>

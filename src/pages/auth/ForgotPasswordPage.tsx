@@ -33,7 +33,7 @@ export function ForgotPasswordPage() {
       subtitle="Enter the email associated with your account and we’ll send recovery instructions."
     >
       {sent ? (
-        <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-sm text-[#2D6A4F]">
+        <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-sm text-[#6fcf97]">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" />
             <div>
@@ -54,7 +54,7 @@ export function ForgotPasswordPage() {
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#B91C1C]"
+              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#ff6b5b]"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{error}</span>
@@ -78,7 +78,7 @@ export function ForgotPasswordPage() {
 
       <Link
         to="/login"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-[#57554F] hover:text-[#141413]"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-[#b5b2a8] hover:text-[#f3f1ea]"
       >
         <ArrowLeft className="h-4 w-4" />
         <span>Back to Sign In</span>

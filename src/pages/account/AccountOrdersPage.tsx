@@ -58,7 +58,7 @@ export function AccountOrdersPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-semibold text-[#141413]">
+        <h2 className="font-display uppercase tracking-[-0.01em] text-xl text-[#f3f1ea]">
           Order History
         </h2>
         <div className="flex flex-wrap gap-1.5">
@@ -70,8 +70,8 @@ export function AccountOrdersPage() {
               className={cn(
                 'rounded-full px-3.5 py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer',
                 filterStatus === st
-                  ? 'bg-[#141413] text-white'
-                  : 'border border-[#E2DFD7] bg-white text-[#57554F] hover:border-[#141413]'
+                  ? 'bg-[#f3f1ea] text-[#08080a]'
+                  : 'border border-[rgba(243,241,234,0.1)] bg-[#111114] text-[#b5b2a8] hover:border-[#f3f1ea]'
               )}
             >
               {st}
@@ -101,18 +101,18 @@ export function AccountOrdersPage() {
             <Link
               key={order.id}
               to={`/account/orders/${order.id}`}
-              className="block rounded-2xl border border-[#E2DFD7] bg-white p-5 hover:border-[#141413] transition-colors"
+              className="block rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-5 hover:border-[#f3f1ea] transition-colors"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE7DF] pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(243,241,234,0.1)] pb-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-mono text-sm font-semibold text-[#141413]">
+                  <span className="font-mono text-sm font-semibold text-[#f3f1ea]">
                     {order.orderNumber}
                   </span>
                   <Badge variant={STATUS_BADGE[order.status]}>
                     <span className="capitalize">{order.status}</span>
                   </Badge>
                 </div>
-                <span className="text-xs text-[#8A867E]">
+                <span className="text-xs text-[#807f78]">
                   Placed {formatDate(order.createdAt)}
                 </span>
               </div>
@@ -125,12 +125,12 @@ export function AccountOrdersPage() {
                         key={item.sku}
                         src={item.image}
                         alt={item.name}
-                        className="h-12 w-12 rounded-xl border-2 border-white bg-[#F2F0EB] object-cover"
+                        className="h-12 w-12 rounded-xl border-2 border-white bg-[#17171b] object-cover"
                       />
                     ))}
                   </div>
-                  <div className="text-xs text-[#57554F]">
-                    <p className="font-medium text-[#141413]">
+                  <div className="text-xs text-[#b5b2a8]">
+                    <p className="font-medium text-[#f3f1ea]">
                       {order.items[0]?.name}
                       {order.items.length > 1 &&
                         ` + ${order.items.length - 1} more`}
@@ -140,10 +140,10 @@ export function AccountOrdersPage() {
                 </div>
 
                 <div className="flex items-center justify-between gap-4 sm:justify-end">
-                  <span className="font-mono text-base font-semibold text-[#141413] tabular-nums">
+                  <span className="font-mono text-base font-semibold text-[#f3f1ea] tabular-nums">
                     {formatCurrency(order.total)}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[#141413]">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[#f3f1ea]">
                     <span>Details</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>

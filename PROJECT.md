@@ -1,0 +1,179 @@
+# KOVA: PROJECT.md
+
+**KOVA: Precision Objects for Daily Motion**
+Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
+
+Last updated: 2026-12-10 (Session 1)
+Current phase: **Phase 0: Finish the frontend (visual restyle done, awaiting your review in the browser)**
+
+Repo: https://github.com/work-frame/Kova (public). Local path: `~/Documents/Kova` on the Arch Linux machine.
+
+---
+
+## 1. Project overview
+
+KOVA is an e-commerce store selling precision everyday-carry and travel products in four categories:
+
+- Modular Carry
+- Technical Apparel
+- Desk Instruments
+- Travel Systems
+
+The frontend already exists (built with Antigravity, React + TypeScript, currently powered by mock data). The goal is a secure, tested backend that replaces every mock with real API calls without changing the KOVA design.
+
+## 2. Technology stack
+
+| Layer | Choice | Status |
+|---|---|---|
+| Frontend | React 19 + TypeScript 5.7 + Vite 6 + Tailwind v4 + React Router 7 + Lenis (Antigravity) | Exists, audited |
+| Runtime | Node.js (LTS) + TypeScript | Planned |
+| HTTP | Express.js | Planned |
+| Database | PostgreSQL | Planned |
+| ORM | Prisma | To confirm after audit |
+| Validation | Zod | Planned |
+| Auth | JWT access token + rotating refresh token (httpOnly cookie) | Proposed, needs approval |
+| Password hashing | Argon2id | Proposed |
+| Cache / rate limit | Redis (only for rate limiting and login throttling at first) | Proposed |
+| Local dev | Docker + Docker Compose | Planned |
+| API docs | Swagger / OpenAPI | Planned |
+| Tests | Vitest + Supertest, test Postgres in Docker | Proposed |
+| Payments | Provider abstraction; Paystack or Flutterwave | Needs approval |
+
+## 3. Existing frontend architecture
+
+- **Build:** Vite 6, `npm run dev` / `npm run build` (`tsc -b && vite build`) / `npm run typecheck`. No lint script.
+- **Styling:** Tailwind v4 with arbitrary hex classes. Design tokens in `src/index.css`: canvas `#08080a`, surface `#111114` / `#17171b`, ink `#f3f1ea`, muted `#807f78`, accent `#ff3b1d`. Fonts: Anton (display), Onest (body), JetBrains Mono (labels).
+- **Motion:** Lenis smooth scroll in `MainLayout`, a session-once preloader, and `LiquidImage` / `MotionPrimitives` for reveals.
+- **Routing (`src/App.tsx`):** `/`, `/shop`, `/shop/:category`, `/product/:slug`, `/cart`, `/checkout`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/account` (profile, orders, `orders/:orderId`, wishlist, settings), `*` 404. All pages except home load on demand.
+- **State:** React contexts. `AuthContext` (user + recent orders in localStorage), `CartContext` (localStorage `kova_cart_v1`, computes subtotal/shipping/tax/promo client-side), `WishlistContext` (localStorage `kova_wishlist_v1`), `ToastContext`.
+- **Services (`src/services/`):** `apiClient.ts` has `API_BASE_URL` (`VITE_API_BASE_URL`, default `/api/v1`), `USE_MOCK_DATA` flag (`VITE_USE_MOCKS`), `apiRequest<T>()` fetch wrapper and `ServiceError`. Services: `authService`, `productService`, `checkoutService`, `accountService`. **No cart or wishlist service.**
+- **Mocks (`src/mocks/`):** `products.ts` (13 products), `categories.ts`, `reviews.ts` (+ testimonials), `orders.ts` (mock user, addresses, orders).
+- **Types (`src/types/`):** `product`, `cart`, `order`, `user`, `api` (`ApiResponse`, `ApiError`).
+- **Admin UI:** none exists.
+- **Currency:** prices are in USD, tax shown at 8.5%, US address form.
+
+## 4. Backend architecture (proposed, pending audit)
+
+Modular monolith, feature-based folders. Each module holds `routes`, `controller`, `service`, `repository`, `schemas` (Zod).
+
+```text
+backend/src/
+  config/        env loading + validation
+  modules/       auth, users, products, categories, cart,
+                 wishlist, orders, payments, reviews, admin
+  middleware/    auth, rbac, rate-limit, error handler, request id
+  shared/        errors, logger, pagination, money helpers
+  app.ts
+  server.ts
+```
+
+Rules: controllers stay thin, business logic lives in services, all money stored as integer minor units (kobo/cents), all totals computed server-side.
+
+## 5. Database design (draft, will be justified after audit)
+
+Core tables: `users`, `addresses`, `refresh_tokens`, `password_reset_tokens`, `email_verification_tokens`, `categories`, `products`, `product_variants`, `product_images`, `carts`, `cart_items`, `wishlist_items`, `orders`, `order_items`, `payments`, `payment_events` (webhook idempotency), `coupons`, `reviews`.
+
+Early decisions to confirm:
+
+- **Roles:** an enum column on `users` (`CUSTOMER`, `ADMIN`) instead of a separate roles table. Two roles do not justify a join.
+- **Inventory:** stock lives on `product_variants` (every product has at least one variant). A separate inventory table only if multi-warehouse is needed.
+- **Wishlist:** `wishlist_items(user_id, product_id)` with a unique pair. A parent `wishlists` table adds nothing for one list per user.
+- **Order items:** snapshot name, SKU, unit price and variant attributes at purchase time.
+- **Reviews / rating filter:** only if the frontend shows ratings.
+
+ER diagram: to be produced in `docs/database-design.md` after the audit.
+
+## 6. API modules (planned)
+
+| Module | Key endpoints |
+|---|---|
+| Auth | register, login, logout, refresh, me, verify-email, forgot/reset/change password |
+| Products | list (search, category, price, stock, rating, sort, paginate), detail, featured, best sellers, related |
+| Categories | list, detail |
+| Cart | get, add, update qty, remove, clear, server-side totals |
+| Wishlist | get, add, remove, check |
+| Orders | checkout, list, detail, cancel |
+| Payments | initialize, verify, webhook |
+| Account | profile, password, addresses |
+| Admin | products, categories, inventory, orders, customers, stats |
+
+## 7. Frontend/backend integration status
+
+| Feature | Today | Integrated |
+|---|---|---|
+| Auth (login, register, reset) | `authService` mock, fake token `mock-frontend-session-placeholder`, demo user | No |
+| Product listing, filters, search | `productService` filters `MOCK_PRODUCTS` in the browser | No |
+| Product details, reviews, related | `productService` mock | No |
+| Cart | `CartContext` + localStorage only, totals computed client-side | No |
+| Wishlist | `WishlistContext` + localStorage only | No |
+| Checkout / promo codes | `checkoutService` mock | No |
+| Payment | Form only, no provider. Card fields are UI placeholders | No |
+| Account profile, addresses | `accountService` mock | No |
+| Order history / detail | `accountService` mock (`MOCK_ORDERS`) | No |
+| Newsletter | `accountService.subscribeNewsletter` mock | No |
+
+## 8. Development phases
+
+0. Finish the frontend: find where it stopped, fix type/build errors, restyle unfinished pages, push to GitHub, **current (restyle done, needs your review)**
+1. Repository audit (backend-facing)
+2. Architecture and database design (needs your approval)
+3. Backend foundation
+4. Core backend modules
+5. Frontend integration
+6. Payments and admin
+7. Quality assurance
+8. Deployment preparation (no deploy without approval)
+
+## 9. Completed tasks
+
+- 2026-12-10: Read the KOVA backend brief. Created this PROJECT.md.
+- 2026-12-10: Put the project under Git and pushed to `work-frame/Kova` (`.obsidian/`, `dist/`, `.env*` ignored).
+- 2026-12-10: Fixed the build error (unused `React` import in `LiquidImage.tsx`).
+- 2026-12-10: **Found where the frontend stopped:** the dark editorial redesign covered the home page, layout and shared components, but 17 pages still used the old light palette (dark text on the dark background).
+- 2026-12-10: Restyled all 17 pages to the dark tokens: shop, product, cart, checkout, 5 auth files, 6 account files, 404. Headings now use Anton uppercase like the home page; small product names use Onest semibold like `ProductCard`. Status colors made readable on dark (success `#6fcf97`, error `#ff6b5b`, warning `#f5a524`).
+- 2026-12-10: Fixed the fixed navbar covering breadcrumbs on every page except home (`pt-20` on `<main>`).
+- 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
+
+**Verified:** `tsc --noEmit` clean, `npm run build` clean, all 15 routes rendered in headless Chrome at 1440 px and 390 px with zero page errors, demo login, add to bag, order detail.
+
+## 10. Pending tasks
+
+- You review the restyled pages in your own browser (`npm run dev`), especially checkout and the account area.
+- Decide whether the frontend needs anything else before backend work (see open items below).
+- Connect GitHub to Claude so changes can be pushed directly instead of by patch file.
+
+## 11. Known bugs / gaps
+
+- No cart or wishlist service: both live only in localStorage until the backend exists.
+- Cart totals, shipping and tax are computed in the browser. The backend must recompute them (brief rule).
+- Checkout copy mentions Stripe / Adyen and Apple Pay / Klarna; these will change once a payment provider is approved.
+- Prices and forms are USD / US-only; may need NGN depending on the payment decision.
+- No lint script (ESLint not set up).
+
+## 12. Technical decisions
+
+Open decisions needing your approval:
+
+1. **Payment provider:** Paystack vs Flutterwave. Depends on target market (Nigeria only, or wider Africa / international cards) and currency (NGN, USD, both).
+2. **Guest carts:** proposal is a guest cart keyed by an httpOnly cookie ID, merged into the user cart on login.
+3. **Token storage:** access token in memory, refresh token in an httpOnly Secure SameSite cookie, rotated on every refresh with reuse detection.
+4. **Prisma vs alternatives:** default Prisma unless the audit shows a reason not to.
+5. **Admin UI:** build inside the existing frontend or as a separate app, decided after checking what exists.
+6. **Shipping rules:** flat rate, weight-based, or zone-based? Free-shipping threshold?
+7. **Email provider** for verification and password reset (Resend, Mailgun, SMTP).
+
+ADRs will live in `docs/adr/`.
+
+## 13. Testing status
+
+No tests yet. Backend not started.
+
+## 14. Deployment status
+
+Not started. Hosting target not chosen.
+
+---
+
+## Next exact task
+
+Review the restyled frontend locally. Then decide: (a) any remaining frontend changes (currency, payment copy, ESLint), or (b) start Phase 1/2: backend architecture and database proposal for approval.

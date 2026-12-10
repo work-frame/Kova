@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Lenis from 'lenis';
 import { Navbar } from './Navbar';
@@ -79,8 +79,14 @@ export function MainLayout() {
         onComplete={handlePreloaderComplete}
       />
       <Navbar />
-      <main className="relative flex-1 w-full overflow-x-hidden">
-        <Outlet context={{ introReady, scrollToElement } satisfies MainLayoutOutletContext} />
+      {/* Navbar is fixed and h-20; only the full-bleed home hero sits under it */}
+      <main
+        className={`relative flex-1 w-full overflow-x-hidden ${pathname === '/' ? '' : 'pt-20'}`}
+      >
+        {/* Pages load on demand; keep navbar and footer in place meanwhile */}
+        <Suspense fallback={<div className="min-h-[60vh]" aria-busy="true" />}>
+          <Outlet context={{ introReady, scrollToElement } satisfies MainLayoutOutletContext} />
+        </Suspense>
       </main>
       <Footer />
       <CartDrawer />

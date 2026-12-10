@@ -12,7 +12,7 @@ export function AccountSettingsPage() {
   const [lastName, setLastName] = useState(user?.lastName ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [currency, setCurrency] = useState(
-    user?.preferences.preferredCurrency ?? 'USD'
+    user?.preferences.preferredCurrency ?? 'NGN'
   );
   const [orderUpdatesEmail, setOrderUpdatesEmail] = useState(
     user?.preferences.orderUpdatesEmail ?? true
@@ -26,7 +26,8 @@ export function AccountSettingsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await accountService.updateProfile({
+      if (!user) return;
+      await accountService.updateProfile(user, {
         firstName,
         lastName,
         phone,
@@ -91,6 +92,7 @@ export function AccountSettingsPage() {
           <Input
             label="Phone Number"
             type="tel"
+            placeholder="+234 803 000 0000"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
           />
@@ -98,13 +100,10 @@ export function AccountSettingsPage() {
             label="Preferred Currency"
             value={currency}
             onChange={(e) =>
-              setCurrency(e.target.value as 'USD' | 'EUR' | 'GBP')
+              setCurrency(e.target.value as 'NGN')
             }
-            options={[
-              { value: 'USD', label: 'USD ($) — United States' },
-              { value: 'EUR', label: 'EUR (€) — Europe' },
-              { value: 'GBP', label: 'GBP (£) — United Kingdom' },
-            ]}
+            disabled
+            options={[{ value: 'NGN', label: 'NGN (₦), Nigerian naira' }]}
           />
         </div>
 

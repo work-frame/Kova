@@ -9,14 +9,14 @@ import { formatCurrency, formatDate } from '@/utils/format';
 
 export function AccountOrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
-  const { recentOrders } = useAuth();
+  const { user, recentOrders } = useAuth();
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!orderId) return;
+    if (!orderId || !user) return;
     const localMatch = recentOrders.find(
       (o) => o.id === orderId || o.orderNumber === orderId
     );
@@ -28,13 +28,13 @@ export function AccountOrderDetailPage() {
 
     setLoading(true);
     accountService
-      .getOrderById(orderId)
+      .getOrderById(orderId, user.id)
       .then((res) => setOrder(res.data))
       .catch((err) =>
         setError(err instanceof Error ? err.message : 'Order not found.')
       )
       .finally(() => setLoading(false));
-  }, [orderId, recentOrders]);
+  }, [orderId, recentOrders, user]);
 
   if (loading) {
     return (

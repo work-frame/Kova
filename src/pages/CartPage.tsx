@@ -273,7 +273,7 @@ export function CartPage() {
                   </dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-[#b5b2a8]">Estimated Tax (8.5%)</dt>
+                  <dt className="text-[#b5b2a8]">{summary.vatLabel}</dt>
                   <dd className="font-mono text-[#f3f1ea] tabular-nums">
                     {formatCurrency(summary.taxAmount)}
                   </dd>

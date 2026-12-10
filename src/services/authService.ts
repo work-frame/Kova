@@ -3,6 +3,7 @@ import {
   AuthSession,
   LoginCredentials,
   RegisterPayload,
+  UserProfile,
 } from '@/types';
 import { MOCK_USER } from '@/mocks/orders';
 import { simulateNetworkDelay, ServiceError } from './apiClient';
@@ -16,6 +17,53 @@ import { simulateNetworkDelay, ServiceError } from './apiClient';
  * - POST /auth/reset-password
  * - POST /auth/logout
  */
+/**
+ * Mock member registry (browser only) so an account keeps its own name and id
+ * between sign-ins until the backend exists. Never stores passwords.
+ */
+const MEMBERS_KEY = 'kova_members_v1';
+
+function memberIdFor(email: string): string {
+  let h = 0;
+  for (const ch of email.trim().toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `usr-${h.toString(36)}`;
+}
+
+function readMembers(): Record<string, UserProfile> {
+  try {
+    return JSON.parse(localStorage.getItem(MEMBERS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveMember(user: UserProfile) {
+  try {
+    const all = readMembers();
+    all[user.email.trim().toLowerCase()] = user;
+    localStorage.setItem(MEMBERS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+function newMember(email: string, firstName: string, lastName: string): UserProfile {
+  return {
+    id: memberIdFor(email),
+    firstName,
+    lastName,
+    email: email.trim(),
+    avatarInitials: `${firstName[0] ?? 'K'}${lastName[0] ?? ''}`.toUpperCase(),
+    memberSince: new Date().toISOString(),
+    preferences: {
+      orderUpdatesEmail: true,
+      orderUpdatesSms: false,
+      editorialNewsletter: false,
+      preferredCurrency: 'NGN',
+    },
+  };
+}
+
 export const authService = {
   async login(credentials: LoginCredentials): Promise<ApiResponse<AuthSession>> {
     await simulateNetworkDelay(420);
@@ -28,14 +76,24 @@ export const authService = {
       });
     }
 
+    const email = credentials.email.trim().toLowerCase();
+    let user: UserProfile;
+    if (email === MOCK_USER.email) {
+      user = MOCK_USER;
+    } else {
+      const known = readMembers()[email];
+      if (known) {
+        user = known;
+      } else {
+        const local = email.split('@')[0].replace(/[^a-z]/gi, ' ').trim();
+        const first = local.split(/\s+/)[0] || 'Member';
+        user = newMember(email, first[0].toUpperCase() + first.slice(1), '');
+        saveMember(user);
+      }
+    }
+
     return {
-      data: {
-        user: {
-          ...MOCK_USER,
-          email: credentials.email,
-        },
-        accessToken: 'mock-frontend-session-placeholder',
-      },
+      data: { user, accessToken: 'mock-frontend-session-placeholder' },
     };
   },
 
@@ -50,21 +108,16 @@ export const authService = {
       });
     }
 
-    const initials = `${payload.firstName[0] ?? 'K'}${payload.lastName[0] ?? 'V'}`.toUpperCase();
+    const user = newMember(payload.email, payload.firstName.trim(), payload.lastName.trim());
+    saveMember(user);
     return {
-      data: {
-        user: {
-          ...MOCK_USER,
-          id: `usr-${Date.now()}`,
-          firstName: payload.firstName,
-          lastName: payload.lastName,
-          email: payload.email,
-          avatarInitials: initials,
-          memberSince: new Date().toISOString(),
-        },
-        accessToken: 'mock-frontend-session-placeholder',
-      },
+      data: { user, accessToken: 'mock-frontend-session-placeholder' },
     };
+  },
+
+  /** Keep the mock registry in step with profile edits */
+  rememberProfile(user: UserProfile) {
+    if (user.id !== MOCK_USER.id) saveMember(user);
   },
 
   async requestPasswordReset(email: string): Promise<ApiResponse<{ sent: boolean }>> {

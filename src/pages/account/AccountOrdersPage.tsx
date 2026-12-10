@@ -26,7 +26,7 @@ const STATUS_BADGE: Record<
 
 export function AccountOrdersPage() {
   const navigate = useNavigate();
-  const { recentOrders } = useAuth();
+  const { user, recentOrders } = useAuth();
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,7 +37,8 @@ export function AccountOrdersPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await accountService.getOrders();
+      if (!user) return;
+      const res = await accountService.getOrders(user.id);
       setOrders([...recentOrders, ...res.data]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load orders.');
@@ -48,7 +49,7 @@ export function AccountOrdersPage() {
 
   useEffect(() => {
     loadOrders();
-  }, [recentOrders]);
+  }, [recentOrders, user]);
 
   const filtered =
     filterStatus === 'all'

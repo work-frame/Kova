@@ -65,7 +65,7 @@ export interface Order {
   timeline: OrderTimelineStep[];
 }
 
-export type PaymentMethodType = 'card' | 'apple_pay' | 'klarna';
+export type PaymentMethodType = 'card' | 'bank_transfer' | 'ussd';
 
 export interface CheckoutSubmissionPayload {
   customer: {
@@ -76,7 +76,7 @@ export interface CheckoutSubmissionPayload {
   shippingMethodId: ShippingMethodId;
   paymentIntent: {
     method: PaymentMethodType;
-    /** Token / clientSecret placeholder for real Stripe/Adyen integration by backend */
+    /** Reference returned by the backend payment provider (Paystack / Flutterwave) */
     paymentTokenPlaceholder?: string;
     billingSameAsShipping: boolean;
   };

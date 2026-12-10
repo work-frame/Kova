@@ -7,31 +7,62 @@ import {
 } from '@/types';
 import { MOCK_PRODUCTS } from '@/mocks/products';
 import { simulateNetworkDelay, ServiceError } from './apiClient';
+import { STORE } from '@/config/store';
 
 export const SHIPPING_METHODS: ShippingMethod[] = [
+  // Courier partners are placeholders until delivery contracts are signed.
   {
     id: 'standard',
-    name: 'Insured Ground Courier',
-    carrier: 'UPS Carbon Neutral',
-    estimatedDays: '4–6 business days',
-    price: 14,
-    freeOverAmount: 250,
+    name: 'Standard Delivery',
+    carrier: 'Nationwide courier, insured',
+    estimatedDays: '3-5 business days',
+    price: 5000,
+    freeOverAmount: STORE.freeShippingThreshold,
+    zone: 'domestic',
   },
   {
     id: 'express',
-    name: 'Express Air Delivery',
-    carrier: 'DHL Express',
-    estimatedDays: '2–3 business days',
-    price: 28,
+    name: 'Express Delivery',
+    carrier: 'Express courier, major cities',
+    estimatedDays: '1-2 business days',
+    price: 12000,
+    zone: 'domestic',
   },
   {
     id: 'priority',
-    name: 'Priority Next-Day',
-    carrier: 'FedEx Priority Overnight',
-    estimatedDays: '1 business day',
-    price: 45,
+    name: 'Same-Day Lagos',
+    carrier: 'KOVA dispatch rider, Lagos only',
+    estimatedDays: 'Same day if ordered by 12 noon',
+    price: 15000,
+    zone: 'domestic',
+  },
+  {
+    id: 'international',
+    name: 'International Express',
+    carrier: 'Worldwide express courier, tracked',
+    estimatedDays: '5-10 business days',
+    price: 95000,
+    zone: 'international',
   },
 ];
+
+export function isDomestic(country: string): boolean {
+  return country.trim().toLowerCase() === STORE.country.toLowerCase();
+}
+
+export function shippingMethodsFor(country: string): ShippingMethod[] {
+  const zone = isDomestic(country) ? 'domestic' : 'international';
+  return SHIPPING_METHODS.filter((m) => m.zone === zone);
+}
+
+/** Exports are zero-rated for VAT under the Nigeria Tax Act 2025 */
+export function vatRateFor(country: string): number {
+  return isDomestic(country) ? STORE.vatRate : 0;
+}
+
+export function vatLabelFor(country: string): string {
+  return isDomestic(country) ? STORE.vatLabel : 'VAT (0%, export)';
+}
 
 const MOCK_PROMO_CODES: Record<string, PromoCodeResult> = {
   KOVA10: {
@@ -53,7 +84,7 @@ const MOCK_PROMO_CODES: Record<string, PromoCodeResult> = {
  * - POST /checkout/orders
  *
  * NOTE: Does NOT execute real card charges. Structured to hand off paymentIntent
- * to backend payment gateway (e.g. Stripe PaymentIntent / Adyen).
+ * to the backend payment provider (Paystack or Flutterwave, pending approval).
  */
 export const checkoutService = {
   getShippingMethods(): ShippingMethod[] {
@@ -115,22 +146,23 @@ export const checkoutService = {
       ? MOCK_PROMO_CODES[payload.promoCode.trim().toUpperCase()]
       : undefined;
     const discountAmount = promo
-      ? Math.round(subtotal * (promo.discountPercent / 100) * 100) / 100
+      ? Math.round(subtotal * (promo.discountPercent / 100))
       : 0;
 
+    const country = payload.shippingAddress.country;
+    const available = shippingMethodsFor(country);
     const method =
-      SHIPPING_METHODS.find((m) => m.id === payload.shippingMethodId) ??
-      SHIPPING_METHODS[0];
+      available.find((m) => m.id === payload.shippingMethodId) ?? available[0];
     const shippingCost =
       method.freeOverAmount && subtotal >= method.freeOverAmount ? 0 : method.price;
-    const taxAmount = Math.round((subtotal - discountAmount) * 0.085 * 100) / 100;
-    const total = Math.round((subtotal - discountAmount + shippingCost + taxAmount) * 100) / 100;
+    const taxAmount = Math.round((subtotal - discountAmount) * vatRateFor(country));
+    const total = subtotal - discountAmount + shippingCost + taxAmount;
 
     const orderNum = `KV-2026-${Math.floor(1000 + Math.random() * 9000)}`;
     const methodLabels: Record<CheckoutSubmissionPayload['paymentIntent']['method'], string> = {
-      card: 'Card (Backend Gateway Pending)',
-      apple_pay: 'Apple Pay (Pending Gateway)',
-      klarna: 'Klarna Pay-in-3 (Pending Gateway)',
+      card: 'Card (payment provider pending)',
+      bank_transfer: 'Bank transfer (payment provider pending)',
+      ussd: 'USSD (payment provider pending)',
     };
 
     const order: Order = {

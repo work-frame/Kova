@@ -14,10 +14,27 @@ import {
   PromoCodeResult,
   ShippingMethodId,
 } from '@/types';
-import { checkoutService, SHIPPING_METHODS } from '@/services/checkoutService';
+import {
+  checkoutService,
+  shippingMethodsFor,
+  vatLabelFor,
+  vatRateFor,
+  isDomestic,
+} from '@/services/checkoutService';
+import { MOCK_PRODUCTS } from '@/mocks/products';
+import { STORE } from '@/config/store';
 
 const STORAGE_KEY = 'kova_cart_v1';
-const FREE_SHIPPING_THRESHOLD = 250;
+
+/** Re-read prices from the catalogue so a stored bag never shows stale amounts */
+function reprice(items: CartItem[]): CartItem[] {
+  return items.map((item) => {
+    const product = MOCK_PRODUCTS.find((p) => p.id === item.productId);
+    const variant = product?.variants.find((v) => v.id === item.variantId);
+    return variant ? { ...item, unitPrice: variant.price } : item;
+  });
+}
+const FREE_SHIPPING_THRESHOLD = STORE.freeShippingThreshold;
 
 interface CartContextValue {
   items: CartItem[];
@@ -38,6 +55,8 @@ interface CartContextValue {
   removeItem: (itemId: string) => void;
   clearCart: () => void;
   setShippingMethodId: (id: ShippingMethodId) => void;
+  destinationCountry: string;
+  setDestinationCountry: (country: string) => void;
   applyPromoCode: (code: string) => Promise<PromoCodeResult>;
   removePromoCode: () => void;
 }
@@ -48,20 +67,22 @@ interface StoredCartState {
   items: CartItem[];
   promo: PromoCodeResult | null;
   shippingMethodId: ShippingMethodId;
+  destinationCountry: string;
 }
 
 function readStoredCart(): StoredCartState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { items: [], promo: null, shippingMethodId: 'standard' };
+    if (!raw) return { items: [], promo: null, shippingMethodId: 'standard', destinationCountry: STORE.country };
     const parsed = JSON.parse(raw) as Partial<StoredCartState>;
     return {
-      items: Array.isArray(parsed.items) ? parsed.items : [],
+      items: Array.isArray(parsed.items) ? reprice(parsed.items) : [],
       promo: parsed.promo ?? null,
       shippingMethodId: parsed.shippingMethodId ?? 'standard',
+      destinationCountry: parsed.destinationCountry ?? STORE.country,
     };
   } catch {
-    return { items: [], promo: null, shippingMethodId: 'standard' };
+    return { items: [], promo: null, shippingMethodId: 'standard', destinationCountry: STORE.country };
   }
 }
 
@@ -72,18 +93,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [shippingMethodId, setShippingMethodId] = useState<ShippingMethodId>(
     initial.shippingMethodId
   );
+  const [destinationCountry, setDestinationCountry] = useState<string>(
+    initial.destinationCountry
+  );
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ items, promo, shippingMethodId })
+        JSON.stringify({ items, promo, shippingMethodId, destinationCountry })
       );
     } catch {
       // ignore quota errors
     }
-  }, [items, promo, shippingMethodId]);
+  }, [items, promo, shippingMethodId, destinationCountry]);
 
   const openDrawer = useCallback(() => setIsDrawerOpen(true), []);
   const closeDrawer = useCallback(() => setIsDrawerOpen(false), []);
@@ -177,11 +201,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       0
     );
     const discountAmount = promo
-      ? Math.round(subtotal * (promo.discountPercent / 100) * 100) / 100
+      ? Math.round(subtotal * (promo.discountPercent / 100))
       : 0;
-    const method =
-      SHIPPING_METHODS.find((m) => m.id === shippingMethodId) ??
-      SHIPPING_METHODS[0];
+    const available = shippingMethodsFor(destinationCountry);
+    const method = available.find((m) => m.id === shippingMethodId) ?? available[0];
     const shippingCost =
       items.length === 0
         ? 0
@@ -189,12 +212,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           ? 0
           : method.price;
     const taxable = Math.max(0, subtotal - discountAmount);
-    const taxAmount = Math.round(taxable * 0.085 * 100) / 100;
-    const total = Math.round((taxable + shippingCost + taxAmount) * 100) / 100;
-    const amountToFreeShipping = Math.max(
-      0,
-      FREE_SHIPPING_THRESHOLD - subtotal
-    );
+    const taxAmount = Math.round(taxable * vatRateFor(destinationCountry));
+    const total = taxable + shippingCost + taxAmount;
+    const international = !isDomestic(destinationCountry);
+    const amountToFreeShipping = international
+      ? 0
+      : Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
 
     return {
       subtotal,
@@ -204,8 +227,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       total,
       freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
       amountToFreeShipping,
+      vatLabel: vatLabelFor(destinationCountry),
+      isInternational: international,
     };
-  }, [items, promo, shippingMethodId]);
+  }, [items, promo, shippingMethodId, destinationCountry]);
 
   return (
     <CartContext.Provider
@@ -223,6 +248,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removeItem,
         clearCart,
         setShippingMethodId,
+        destinationCountry,
+        setDestinationCountry,
         applyPromoCode,
         removePromoCode,
       }}

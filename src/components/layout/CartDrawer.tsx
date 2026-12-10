@@ -51,7 +51,7 @@ export function CartDrawer() {
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <Button
                 variant="outline"
-                onClick={() => handleGo('/cart')}
+                onClick={() => handleGo('/bag')}
                 fullWidth
               >
                 View Bag

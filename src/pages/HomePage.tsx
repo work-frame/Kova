@@ -283,7 +283,7 @@ export function HomePage() {
             </h2>
             <RevealBlock delayMs={120}>
               <p className="mt-8 max-w-[46ch] text-lg sm:text-[1.375rem] leading-[1.45] text-[#807f78]">
-                Every KOVA object is constructed in Copenhagen and San Francisco
+                Every KOVA object is designed in Lagos and built
                 with repairable hardware, Japanese membrane laminates, and
                 unlacquered metals that age with daily motion.
               </p>

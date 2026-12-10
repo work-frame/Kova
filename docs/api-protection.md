@@ -33,7 +33,7 @@ Override any policy with `RATE_LIMIT_<NAME>="<max>/<windowSeconds>"`. Responses 
 | VERIFY_EMAIL_RESEND | user | 3 / 1 h | `/auth/resend-verification` |
 | REFRESH | IP | 30 / 5 min | `/auth/refresh` |
 | ACCOUNT_WRITE | user | 30 / 1 min | profile, password, sessions, addresses |
-| BROWSE | user or IP | 120 / 1 min | catalogue and search (next phase) |
+| BROWSE | IP | 120 / 1 min | `/categories`, `/products/*`, `/home` (public, no sign-in) |
 | CART | user | 60 / 1 min | bag changes (next phase) |
 | CHECKOUT | user | 10 / 10 min | checkout (next phase) |
 | PAYMENT_INIT | user | 10 / 10 min | payment start (payments phase) |

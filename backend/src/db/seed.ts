@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import argon2 from 'argon2';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, sql } from 'drizzle-orm';
 import { db, pool } from './client.js';
 import * as s from './schema.js';
 
@@ -20,12 +20,12 @@ type SeedVariant = {
   price: number; compareAtPrice?: number; stock: number; inStock: boolean;
 };
 type SeedProduct = {
-  slug: string; name: string; subtitle: string; category: string; badge?: string;
+  slug: string; sku?: string; isTrending?: boolean; isBestSeller?: boolean; createdAt?: string; name: string; subtitle: string; category: string; badge?: string;
   rating: number; reviewCount: number; description: string; editorialNote?: string;
   materials: string[]; careInstructions: string[]; specifications: { label: string; value: string }[];
   images: string[]; colors: SeedColor[]; sizes?: SeedSize[]; variants: SeedVariant[]; isFeatured?: boolean;
 };
-type SeedCategory = { slug: string; name: string; description: string; image: string };
+type SeedCategory = { slug: string; name: string; eyebrow?: string; description: string; image: string };
 
 const catalogue = JSON.parse(readFileSync(join(here, 'seed-data/catalogue.json'), 'utf8')) as {
   categories: SeedCategory[];
@@ -91,17 +91,25 @@ async function main() {
   await db
     .insert(s.categories)
     .values(catalogue.categories.map((c, i) => ({
-      slug: c.slug, name: c.name, description: c.description, imageUrl: c.image, sortOrder: i,
+      slug: c.slug, name: c.name, eyebrow: c.eyebrow, description: c.description, imageUrl: c.image, sortOrder: i,
     })))
-    .onConflictDoNothing({ target: s.categories.slug });
+    .onConflictDoUpdate({ target: s.categories.slug, set: { eyebrow: sql`excluded.eyebrow` } });
   const categoryRows = await db.select().from(s.categories);
   const categoryId = new Map(categoryRows.map((c) => [c.slug, c.id]));
 
   // Products (each in its own transaction)
   let created = 0;
   for (const p of catalogue.products) {
+    const merch = {
+      sku: p.sku, isTrending: Boolean(p.isTrending), isBestSeller: Boolean(p.isBestSeller),
+      ...(p.createdAt ? { createdAt: new Date(p.createdAt) } : {}),
+    };
     const [exists] = await db.select({ id: s.products.id }).from(s.products).where(eq(s.products.slug, p.slug));
-    if (exists) continue;
+    if (exists) {
+      // Fill fields added after the first seed (model code, merchandising flags)
+      await db.update(s.products).set(merch).where(eq(s.products.id, exists.id));
+      continue;
+    }
     const catId = categoryId.get(p.category);
     if (!catId) throw new Error(`Unknown category ${p.category} for ${p.slug}`);
 
@@ -112,6 +120,7 @@ async function main() {
           sellerId: studio.id,
           categoryId: catId,
           slug: p.slug,
+          ...merch,
           name: p.name,
           subtitle: p.subtitle,
           description: p.description,

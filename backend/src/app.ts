@@ -11,6 +11,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { accountRouter } from './modules/account/account.routes.js';
+import { catalogueRouter } from './modules/catalogue/catalogue.routes.js';
 import { limit } from './middleware/rateLimit.js';
 import { CLIENT_HEADER } from './middleware/csrf.js';
 import { openApiDocument } from './docs/openapi.js';
@@ -51,6 +52,7 @@ export function createApp() {
   api.use(healthRouter);
   api.use(authRouter);
   api.use(accountRouter);
+  api.use(catalogueRouter);
   app.use('/api/v1', api);
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));

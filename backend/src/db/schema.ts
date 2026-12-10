@@ -214,6 +214,8 @@ export const categories = pgTable('categories', {
   id: id(),
   slug: text('slug').notNull().unique(),
   name: text('name').notNull(),
+  /** Short label shown above the category name, e.g. "Daily Transit" */
+  eyebrow: text('eyebrow'),
   description: text('description'),
   imageUrl: text('image_url'),
   sortOrder: integer('sort_order').notNull().default(0),
@@ -232,6 +234,8 @@ export const products = pgTable(
     sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
     categoryId: uuid('category_id').notNull().references(() => categories.id, { onDelete: 'restrict' }),
     slug: text('slug').notNull().unique(),
+    /** Model code shared by all variants, e.g. KV-CR-01. Variant SKUs extend it. */
+    sku: text('sku').unique(),
     name: text('name').notNull(),
     subtitle: text('subtitle').notNull(),
     description: text('description').notNull(),
@@ -243,6 +247,9 @@ export const products = pgTable(
     status: productStatusEnum('status').notNull().default('DRAFT'),
     reviewNote: text('review_note'),
     isFeatured: boolean('is_featured').notNull().default(false),
+    /** Merchandising flags set by admins. Best sellers switch to real sales data once orders exist. */
+    isTrending: boolean('is_trending').notNull().default(false),
+    isBestSeller: boolean('is_best_seller').notNull().default(false),
     ratingAvg: real('rating_avg').notNull().default(0),
     reviewCount: integer('review_count').notNull().default(0),
     salesCount: integer('sales_count').notNull().default(0),
@@ -255,6 +262,7 @@ export const products = pgTable(
     index('products_status_category_idx').on(t.status, t.categoryId),
     index('products_seller_status_idx').on(t.sellerId, t.status),
     index('products_min_price_idx').on(t.minPriceKobo),
+    index('products_created_idx').on(t.createdAt),
   ],
 );
 

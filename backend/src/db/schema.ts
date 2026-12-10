@@ -43,6 +43,8 @@ export const shippingZoneEnum = pgEnum('shipping_zone', ['DOMESTIC', 'INTERNATIO
 export const orderStatusEnum = pgEnum('order_status', [
   'PENDING_PAYMENT', 'PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED',
 ]);
+export const couponRedemptionStatusEnum = pgEnum('coupon_redemption_status', ['RESERVED', 'CONFIRMED', 'RELEASED']);
+export const paymentStatusEnum = pgEnum('payment_status', ['INITIALIZED', 'PENDING', 'SUCCEEDED', 'FAILED', 'ABANDONED', 'REFUNDED']);
 export const sellerOrderStatusEnum = pgEnum('seller_order_status', [
   'AWAITING_PAYMENT', 'TO_FULFIL', 'SHIPPED', 'DELIVERED', 'CANCELLED',
 ]);
@@ -63,30 +65,87 @@ export const users = pgTable('users', {
   status: userStatusEnum('status').notNull().default('ACTIVE'),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   marketingOptIn: boolean('marketing_opt_in').notNull().default(false),
+  orderUpdatesEmail: boolean('order_updates_email').notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
 
 /**
- * One table for every session or one-time token. Only a SHA-256 hash is stored.
- * Refresh tokens share a familyId: reuse of an already-rotated token revokes the family.
+ * A signed-in device. One row per sign-in; refresh tokens rotate inside it.
+ * Ending a session (logout, "sign out other devices", theft detection, password change)
+ * sets revokedAt; every authenticated request checks it, so revocation is immediate.
+ */
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    /** true = "remember me" (persistent cookie); false = browser-session cookie */
+    persistent: boolean('persistent').notNull().default(false),
+    userAgent: text('user_agent'),
+    ip: text('ip'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedReason: text('revoked_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('sessions_user_active_idx').on(t.userId, t.revokedAt)],
+);
+
+/**
+ * Refresh, password-reset and email-verify tokens. Only a SHA-256 hash is stored.
+ * Refresh tokens belong to a session; each works once (rotation).
  */
 export const authTokens = pgTable(
   'auth_tokens',
   {
     id: id(),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'cascade' }),
     type: authTokenTypeEnum('type').notNull(),
     tokenHash: text('token_hash').notNull().unique(),
-    familyId: uuid('family_id'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
-    userAgent: text('user_agent'),
-    ip: text('ip'),
     createdAt: createdAt(),
   },
-  (t) => [index('auth_tokens_user_type_idx').on(t.userId, t.type), index('auth_tokens_family_idx').on(t.familyId)],
+  (t) => [index('auth_tokens_user_type_idx').on(t.userId, t.type), index('auth_tokens_session_idx').on(t.sessionId)],
+);
+
+/** Security-relevant actions: sign-ins, failures, session ends, password changes, admin actions. */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: id(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    type: text('type').notNull(),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index('audit_events_user_created_idx').on(t.userId, t.createdAt), index('audit_events_type_created_idx').on(t.type, t.createdAt)],
+);
+
+/**
+ * Replay protection for operations that must not run twice (checkout, payment start).
+ * Same key + same request = stored response returned; same key + different request = rejected.
+ */
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    responseStatus: integer('response_status'),
+    responseBody: jsonb('response_body'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('idempotency_keys_user_scope_key_idx').on(t.userId, t.scope, t.key)],
 );
 
 export const addresses = pgTable(
@@ -333,12 +392,30 @@ export const coupons = pgTable('coupons', {
   value: integer('value').notNull(),
   minSubtotalKobo: integer('min_subtotal_kobo'),
   maxUses: integer('max_uses'),
+  /** Per-customer limit (null = unlimited) */
+  maxUsesPerUser: integer('max_uses_per_user').default(1),
   usedCount: integer('used_count').notNull().default(0),
   startsAt: timestamp('starts_at', { withTimezone: true }),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: createdAt(),
 });
+
+/** Coupon use per order. Reserved at checkout, confirmed on payment, released if the order is cancelled or expires. */
+export const couponRedemptions = pgTable(
+  'coupon_redemptions',
+  {
+    id: id(),
+    couponId: uuid('coupon_id').notNull().references(() => coupons.id, { onDelete: 'restrict' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id').notNull().unique(),
+    status: couponRedemptionStatusEnum('status').notNull().default('RESERVED'),
+    discountKobo: integer('discount_kobo').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('coupon_redemptions_coupon_user_idx').on(t.couponId, t.userId, t.status)],
+);
 
 /** Delivery options, editable from admin without code changes. */
 export const shippingRates = pgTable('shipping_rates', {
@@ -467,6 +544,47 @@ export const orderEvents = pgTable(
   (t) => [index('order_events_order_created_idx').on(t.orderId, t.createdAt)],
 );
 
+/** Payment attempts for an order (built in the payments phase). Paid only after server-side verification. */
+export const payments = pgTable(
+  'payments',
+  {
+    id: id(),
+    orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'restrict' }),
+    provider: text('provider').notNull(),
+    reference: text('reference').notNull(),
+    amountKobo: integer('amount_kobo').notNull(),
+    currency: text('currency').notNull().default('NGN'),
+    status: paymentStatusEnum('status').notNull().default('INITIALIZED'),
+    providerPayload: jsonb('provider_payload'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('payments_provider_reference_idx').on(t.provider, t.reference),
+    index('payments_order_idx').on(t.orderId),
+    // at most one open attempt per order
+    uniqueIndex('payments_one_open_per_order_idx').on(t.orderId).where(sql`${t.status} IN ('INITIALIZED', 'PENDING')`),
+  ],
+);
+
+/** Every webhook received. Unique (provider, event id) makes replays harmless. */
+export const webhookEvents = pgTable(
+  'webhook_events',
+  {
+    id: id(),
+    provider: text('provider').notNull(),
+    eventId: text('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    signatureValid: boolean('signature_valid').notNull(),
+    payloadHash: text('payload_hash').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    error: text('error'),
+  },
+  (t) => [uniqueIndex('webhook_events_provider_event_idx').on(t.provider, t.eventId)],
+);
+
 export const newsletterSubscribers = pgTable('newsletter_subscribers', {
   id: id(),
   email: text('email').notNull().unique(),
@@ -477,7 +595,12 @@ export const newsletterSubscribers = pgTable('newsletter_subscribers', {
 // Relations (for typed nested queries)
 // ---------------------------------------------------------------------------
 
+export const sessionsRelations = relations(sessions, ({ one }) => ({
+  user: one(users, { fields: [sessions.userId], references: [users.id] }),
+}));
+
 export const usersRelations = relations(users, ({ one, many }) => ({
+  sessions: many(sessions),
   seller: one(sellers, { fields: [users.id], references: [sellers.userId] }),
   addresses: many(addresses),
   orders: many(orders),

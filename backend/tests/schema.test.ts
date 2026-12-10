@@ -122,6 +122,41 @@ describe('database rules', () => {
   });
 });
 
+describe('payment safety rules (payments module comes last; rules are in place now)', () => {
+  async function anOrder() {
+    const { user } = await makeStore();
+    const [order] = await db.insert(s.orders).values({ ...orderBase(user.id), orderNumber: 'KV-PAY-1' }).returning();
+    return { user, order };
+  }
+
+  it('allows only one open payment attempt per order (no duplicate payment start)', async () => {
+    const { order } = await anOrder();
+    await db.insert(s.payments).values({ orderId: order.id, provider: 'paystack', reference: 'ref-1', amountKobo: order.totalKobo });
+    const err = await failure(db.insert(s.payments).values({ orderId: order.id, provider: 'paystack', reference: 'ref-2', amountKobo: order.totalKobo }));
+    expect(isUniqueViolation(err)).toBe(true);
+  });
+
+  it('allows a new attempt after the previous one failed', async () => {
+    const { order } = await anOrder();
+    await db.insert(s.payments).values({ orderId: order.id, provider: 'paystack', reference: 'ref-1', amountKobo: 1, status: 'FAILED' });
+    await db.insert(s.payments).values({ orderId: order.id, provider: 'paystack', reference: 'ref-2', amountKobo: 1 });
+    expect(await db.select().from(s.payments)).toHaveLength(2);
+  });
+
+  it('stores each webhook event once (replays are rejected)', async () => {
+    const ev = { provider: 'paystack', eventId: 'evt-1', eventType: 'charge.success', signatureValid: true, payloadHash: 'h' };
+    await db.insert(s.webhookEvents).values(ev);
+    expect(isUniqueViolation(await failure(db.insert(s.webhookEvents).values(ev)))).toBe(true);
+  });
+
+  it('stores one idempotency record per user, action and key', async () => {
+    const { user } = await makeStore();
+    const k = { userId: user.id, scope: 'checkout', key: 'abc', requestHash: 'h', expiresAt: new Date(Date.now() + 86400_000) };
+    await db.insert(s.idempotencyKeys).values(k);
+    expect(isUniqueViolation(await failure(db.insert(s.idempotencyKeys).values(k)))).toBe(true);
+  });
+});
+
 describe('money helpers', () => {
   it('converts naira and kobo without float drift', () => {
     expect(toKobo(370000)).toBe(37_000_000);

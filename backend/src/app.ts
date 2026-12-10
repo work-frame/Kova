@@ -5,23 +5,31 @@ import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import swaggerUi from 'swagger-ui-express';
-import { env, isTest } from './config/env.js';
+import { corsOrigins, isTest, trustProxy } from './config/env.js';
 import { logger } from './shared/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './modules/health/health.routes.js';
+import { authRouter } from './modules/auth/auth.routes.js';
+import { accountRouter } from './modules/account/account.routes.js';
+import { limit } from './middleware/rateLimit.js';
+import { CLIENT_HEADER } from './middleware/csrf.js';
 import { openApiDocument } from './docs/openapi.js';
 
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 1); // real client IP behind one reverse proxy (needed for rate limits)
+  // Only explicitly configured proxies may set the client IP (see TRUST_PROXY)
+  app.set('trust proxy', trustProxy);
 
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(',').map((o) => o.trim()),
+      origin: corsOrigins,
       credentials: true, // refresh-token cookie
+      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', CLIENT_HEADER],
+      exposedHeaders: ['Retry-After', 'RateLimit', 'RateLimit-Policy', 'x-request-id'],
+      maxAge: 600,
     }),
   );
   app.use(express.json({ limit: '100kb' }));
@@ -39,7 +47,10 @@ export function createApp() {
   );
 
   const api = express.Router();
+  api.use(limit('GLOBAL'));
   api.use(healthRouter);
+  api.use(authRouter);
+  api.use(accountRouter);
   app.use('/api/v1', api);
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));

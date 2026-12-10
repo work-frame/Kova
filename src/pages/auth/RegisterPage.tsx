@@ -64,7 +64,7 @@ export function RegisterPage() {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#B91C1C]"
+          className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#ff6b5b]"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{error}</span>
@@ -111,7 +111,7 @@ export function RegisterPage() {
                 type="button"
                 onClick={() => setShowPassword((p) => !p)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="p-1 text-[#8A867E] hover:text-[#141413] cursor-pointer"
+                className="p-1 text-[#807f78] hover:text-[#f3f1ea] cursor-pointer"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" />
@@ -131,14 +131,14 @@ export function RegisterPage() {
                       'h-1 rounded-full transition-colors',
                       strength >= level
                         ? strength >= 3
-                          ? 'bg-[#2D6A4F]'
-                          : 'bg-[#C45A32]'
-                        : 'bg-[#EAE7DF]'
+                          ? 'bg-[#6fcf97]'
+                          : 'bg-[#ff3b1d]'
+                        : 'bg-[#1d1d22]'
                     )}
                   />
                 ))}
               </div>
-              <p className="text-[11px] text-[#8A867E]">
+              <p className="text-[11px] text-[#807f78]">
                 Strength:{' '}
                 {strength <= 1
                   ? 'Weak'
@@ -152,12 +152,12 @@ export function RegisterPage() {
           )}
         </div>
 
-        <label className="flex items-start gap-2.5 text-xs text-[#57554F] cursor-pointer pt-1">
+        <label className="flex items-start gap-2.5 text-xs text-[#b5b2a8] cursor-pointer pt-1">
           <input
             type="checkbox"
             checked={acceptTerms}
             onChange={(e) => setAcceptTerms(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-[#CBC7BD] accent-[#141413]"
+            className="mt-0.5 h-4 w-4 rounded border-[rgba(243,241,234,0.22)] accent-[#ff3b1d]"
           />
           <span>
             I agree to the KOVA Terms of Sale and Privacy Policy.
@@ -169,11 +169,11 @@ export function RegisterPage() {
         </Button>
       </form>
 
-      <p className="text-center text-sm text-[#57554F]">
+      <p className="text-center text-sm text-[#b5b2a8]">
         Already a member?{' '}
         <Link
           to="/login"
-          className="font-medium text-[#141413] underline underline-offset-4 hover:text-[#C45A32]"
+          className="font-medium text-[#f3f1ea] underline underline-offset-4 hover:text-[#ff6a3d]"
         >
           Sign in
         </Link>

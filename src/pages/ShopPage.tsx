@@ -151,18 +151,18 @@ export function ShopPage() {
       />
 
       {/* Category Header */}
-      <div className="mt-5 flex flex-col gap-4 border-b border-[#E2DFD7] pb-8 md:flex-row md:items-end md:justify-between">
+      <div className="mt-5 flex flex-col gap-4 border-b border-[rgba(243,241,234,0.1)] pb-8 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#141413] sm:text-4xl">
+          <h1 className="font-display uppercase leading-[0.95] text-4xl sm:text-5xl tracking-[-0.01em] text-[#f3f1ea]">
             {activeCategoryObj ? activeCategoryObj.name : 'All KOVA Objects'}
           </h1>
-          <p className="mt-2 max-w-2xl text-sm text-[#57554F] leading-relaxed">
+          <p className="mt-2 max-w-2xl text-sm text-[#b5b2a8] leading-relaxed">
             {activeCategoryObj
               ? activeCategoryObj.description
               : 'Explore the complete Series 04 catalog across modular carry, technical apparel, workspace instruments, and travel systems.'}
           </p>
         </div>
-        <span className="font-mono text-xs text-[#8A867E] tabular-nums">
+        <span className="font-mono text-xs text-[#807f78] tabular-nums">
           {loading ? 'Updating...' : `${total} ${total === 1 ? 'object' : 'objects'}`}
         </span>
       </div>
@@ -181,21 +181,21 @@ export function ShopPage() {
           </Button>
 
           <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A867E]" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#807f78]" />
             <input
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Filter by name, material, or SKU..."
               aria-label="Search products"
-              className="h-11 w-full rounded-full border border-[#E2DFD7] bg-white pl-10 pr-9 text-sm text-[#141413] placeholder:text-[#8A867E] focus:border-[#141413] focus:outline-none"
+              className="h-11 w-full rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114] pl-10 pr-9 text-sm text-[#f3f1ea] placeholder:text-[#807f78] focus:border-[#f3f1ea] focus:outline-none"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput('')}
                 aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8A867E] hover:text-[#141413] cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#807f78] hover:text-[#f3f1ea] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -221,12 +221,12 @@ export function ShopPage() {
       {/* Active Filter Chips */}
       {activeFilterCount > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#8A867E]">Active:</span>
+          <span className="text-xs text-[#807f78]">Active:</span>
           {filters.category && filters.category !== 'all' && (
             <button
               type="button"
               onClick={() => updateFilters({ category: 'all', page: 1 })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-medium text-[#141413] hover:border-[#141413] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114] px-3 py-1 text-xs font-medium text-[#f3f1ea] hover:border-[#f3f1ea] cursor-pointer"
             >
               <span>{activeCategoryObj?.name ?? filters.category}</span>
               <X className="h-3 w-3" />
@@ -238,7 +238,7 @@ export function ShopPage() {
               onClick={() =>
                 updateFilters({ minPrice: undefined, maxPrice: undefined, page: 1 })
               }
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-medium text-[#141413] hover:border-[#141413] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114] px-3 py-1 text-xs font-medium text-[#f3f1ea] hover:border-[#f3f1ea] cursor-pointer"
             >
               <span>
                 Price: {filters.minPrice ? `$${filters.minPrice}` : '$0'} –{' '}
@@ -251,7 +251,7 @@ export function ShopPage() {
             <button
               type="button"
               onClick={() => updateFilters({ inStockOnly: false, page: 1 })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-medium text-[#141413] hover:border-[#141413] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114] px-3 py-1 text-xs font-medium text-[#f3f1ea] hover:border-[#f3f1ea] cursor-pointer"
             >
               <span>In Stock Only</span>
               <X className="h-3 w-3" />
@@ -260,7 +260,7 @@ export function ShopPage() {
           <button
             type="button"
             onClick={resetAllFilters}
-            className="text-xs font-medium text-[#C45A32] hover:underline ml-1 cursor-pointer"
+            className="text-xs font-medium text-[#ff3b1d] hover:underline ml-1 cursor-pointer"
           >
             Clear all
           </button>
@@ -270,7 +270,7 @@ export function ShopPage() {
       {/* Main Content Split */}
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
         <aside className="hidden lg:block lg:col-span-3">
-          <div className="sticky top-24 rounded-2xl border border-[#E2DFD7] bg-white p-6">
+          <div className="sticky top-24 rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6">
             <FilterSidebar
               categories={categories}
               filters={filters}

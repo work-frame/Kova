@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '@/context/ToastContext';
 import { AuthProvider } from '@/context/AuthContext';
@@ -5,21 +6,22 @@ import { WishlistProvider } from '@/context/WishlistContext';
 import { CartProvider } from '@/context/CartContext';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { HomePage } from '@/pages/HomePage';
-import { ShopPage } from '@/pages/ShopPage';
-import { ProductDetailPage } from '@/pages/ProductDetailPage';
-import { CartPage } from '@/pages/CartPage';
-import { CheckoutPage } from '@/pages/CheckoutPage';
-import { LoginPage } from '@/pages/auth/LoginPage';
-import { RegisterPage } from '@/pages/auth/RegisterPage';
-import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage';
-import { AccountLayout } from '@/pages/account/AccountLayout';
-import { AccountProfilePage } from '@/pages/account/AccountProfilePage';
-import { AccountOrdersPage } from '@/pages/account/AccountOrdersPage';
-import { AccountOrderDetailPage } from '@/pages/account/AccountOrderDetailPage';
-import { AccountWishlistPage } from '@/pages/account/AccountWishlistPage';
-import { AccountSettingsPage } from '@/pages/account/AccountSettingsPage';
-import { NotFoundPage } from '@/pages/NotFoundPage';
+
+const ShopPage = lazy(() => import('@/pages/ShopPage').then((m) => ({ default: m.ShopPage })));
+const ProductDetailPage = lazy(() => import('@/pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })));
+const CartPage = lazy(() => import('@/pages/CartPage').then((m) => ({ default: m.CartPage })));
+const CheckoutPage = lazy(() => import('@/pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage })));
+const LoginPage = lazy(() => import('@/pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('@/pages/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('@/pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })));
+const AccountLayout = lazy(() => import('@/pages/account/AccountLayout').then((m) => ({ default: m.AccountLayout })));
+const AccountProfilePage = lazy(() => import('@/pages/account/AccountProfilePage').then((m) => ({ default: m.AccountProfilePage })));
+const AccountOrdersPage = lazy(() => import('@/pages/account/AccountOrdersPage').then((m) => ({ default: m.AccountOrdersPage })));
+const AccountOrderDetailPage = lazy(() => import('@/pages/account/AccountOrderDetailPage').then((m) => ({ default: m.AccountOrderDetailPage })));
+const AccountWishlistPage = lazy(() => import('@/pages/account/AccountWishlistPage').then((m) => ({ default: m.AccountWishlistPage })));
+const AccountSettingsPage = lazy(() => import('@/pages/account/AccountSettingsPage').then((m) => ({ default: m.AccountSettingsPage })));
+const NotFoundPage = lazy(() => import('@/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
 export function App() {
   return (

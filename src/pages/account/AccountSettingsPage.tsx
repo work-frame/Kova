@@ -61,13 +61,13 @@ export function AccountSettingsPage() {
     <div className="space-y-8">
       <form
         onSubmit={handleSave}
-        className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-6"
+        className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-6"
       >
         <div>
-          <h2 className="font-display text-lg font-semibold text-[#141413]">
+          <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
             Profile & Preferences
           </h2>
-          <p className="mt-1 text-xs text-[#57554F]">
+          <p className="mt-1 text-xs text-[#b5b2a8]">
             Update your personal details and communication preferences.
           </p>
         </div>
@@ -108,26 +108,26 @@ export function AccountSettingsPage() {
           />
         </div>
 
-        <div className="border-t border-[#E2DFD7] pt-5 space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#8A867E]">
+        <div className="border-t border-[rgba(243,241,234,0.1)] pt-5 space-y-3">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#807f78]">
             Notifications
           </p>
-          <label className="flex items-center justify-between gap-4 text-sm text-[#141413] cursor-pointer">
+          <label className="flex items-center justify-between gap-4 text-sm text-[#f3f1ea] cursor-pointer">
             <span>Order & dispatch tracking updates via email</span>
             <input
               type="checkbox"
               checked={orderUpdatesEmail}
               onChange={(e) => setOrderUpdatesEmail(e.target.checked)}
-              className="h-4 w-4 rounded accent-[#141413]"
+              className="h-4 w-4 rounded accent-[#ff3b1d]"
             />
           </label>
-          <label className="flex items-center justify-between gap-4 text-sm text-[#141413] cursor-pointer">
+          <label className="flex items-center justify-between gap-4 text-sm text-[#f3f1ea] cursor-pointer">
             <span>Quarterly KOVA Studio Dispatch & release notes</span>
             <input
               type="checkbox"
               checked={editorialNewsletter}
               onChange={(e) => setEditorialNewsletter(e.target.checked)}
-              className="h-4 w-4 rounded accent-[#141413]"
+              className="h-4 w-4 rounded accent-[#ff3b1d]"
             />
           </label>
         </div>

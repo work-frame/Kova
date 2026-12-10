@@ -49,7 +49,7 @@ export function ResetPasswordPage() {
     >
       {completed ? (
         <div className="space-y-5">
-          <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-[#2D6A4F]">
+          <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-[#6fcf97]">
             <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold">Password updated</p>
@@ -67,7 +67,7 @@ export function ResetPasswordPage() {
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#B91C1C]"
+              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-[#ff6b5b]"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{error}</span>
@@ -86,7 +86,7 @@ export function ResetPasswordPage() {
                 type="button"
                 onClick={() => setShowPassword((p) => !p)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="p-1 text-[#8A867E] hover:text-[#141413] cursor-pointer"
+                className="p-1 text-[#807f78] hover:text-[#f3f1ea] cursor-pointer"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" />
@@ -110,9 +110,9 @@ export function ResetPasswordPage() {
             Update Password
           </Button>
 
-          <p className="text-center text-xs text-[#8A867E]">
+          <p className="text-center text-xs text-[#807f78]">
             Remembered your password?{' '}
-            <Link to="/login" className="text-[#141413] underline">
+            <Link to="/login" className="text-[#f3f1ea] underline">
               Sign in
             </Link>
           </p>

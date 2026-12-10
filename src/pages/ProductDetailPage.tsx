@@ -167,7 +167,7 @@ export function ProductDetailPage() {
           {/* Sticky Buy Box */}
           <div className="lg:col-span-5">
             <div className="lg:sticky lg:top-24 space-y-6">
-              <div className="space-y-3 border-b border-[#E2DFD7] pb-5">
+              <div className="space-y-3 border-b border-[rgba(243,241,234,0.1)] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {product.badge && (
@@ -183,7 +183,7 @@ export function ProductDetailPage() {
                         {product.badge}
                       </Badge>
                     )}
-                    <span className="font-mono text-xs text-[#8A867E]">
+                    <span className="font-mono text-xs text-[#807f78]">
                       {activeVariant?.sku ?? product.sku}
                     </span>
                   </div>
@@ -196,19 +196,19 @@ export function ProductDetailPage() {
                   </a>
                 </div>
 
-                <h1 className="font-display text-3xl font-semibold tracking-tight text-[#141413] sm:text-4xl">
+                <h1 className="font-display uppercase leading-[0.95] text-4xl sm:text-5xl tracking-[-0.01em] text-[#f3f1ea]">
                   {product.name}
                 </h1>
-                <p className="text-sm text-[#57554F] leading-relaxed">
+                <p className="text-sm text-[#b5b2a8] leading-relaxed">
                   {product.subtitle}
                 </p>
 
                 <div className="flex items-baseline gap-3 pt-1 tabular-nums">
-                  <span className="font-display text-2xl font-semibold text-[#141413]">
+                  <span className="font-display uppercase tracking-[-0.01em] text-2xl text-[#f3f1ea]">
                     {formatCurrency(displayPrice)}
                   </span>
                   {comparePrice && (
-                    <span className="text-base text-[#8A867E] line-through">
+                    <span className="text-base text-[#807f78] line-through">
                       {formatCurrency(comparePrice)}
                     </span>
                   )}
@@ -239,22 +239,22 @@ export function ProductDetailPage() {
                   className={cn(
                     'h-2 w-2 rounded-full',
                     !inStock
-                      ? 'bg-[#B91C1C]'
+                      ? 'bg-[#ff6b5b]'
                       : stock <= 5
-                        ? 'bg-[#B45309]'
-                        : 'bg-[#2D6A4F]'
+                        ? 'bg-[#f5a524]'
+                        : 'bg-[#6fcf97]'
                   )}
                 />
                 {!inStock ? (
-                  <span className="font-medium text-[#B91C1C]">
+                  <span className="font-medium text-[#ff6b5b]">
                     Currently out of stock in this configuration
                   </span>
                 ) : stock <= 5 ? (
-                  <span className="font-medium text-[#B45309]">
+                  <span className="font-medium text-[#f5a524]">
                     Low stock — Only {stock} remaining
                   </span>
                 ) : (
-                  <span className="font-medium text-[#2D6A4F]">
+                  <span className="font-medium text-[#6fcf97]">
                     In stock · Ready to ship within 24h
                   </span>
                 )}
@@ -291,8 +291,8 @@ export function ProductDetailPage() {
                   className={cn(
                     'flex h-12 w-12 items-center justify-center rounded-full border transition-colors cursor-pointer',
                     wishlisted
-                      ? 'border-[#141413] bg-[#141413] text-white'
-                      : 'border-[#CBC7BD] bg-white text-[#141413] hover:border-[#141413]'
+                      ? 'border-[#f3f1ea] bg-[#f3f1ea] text-[#08080a]'
+                      : 'border-[rgba(243,241,234,0.22)] bg-[#111114] text-[#f3f1ea] hover:border-[#f3f1ea]'
                   )}
                 >
                   <Heart
@@ -302,32 +302,32 @@ export function ProductDetailPage() {
               </div>
 
               {/* Description & Editorial Note */}
-              <div className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-5">
-                <p className="text-sm text-[#141413] leading-relaxed">
+              <div className="space-y-3 rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-5">
+                <p className="text-sm text-[#f3f1ea] leading-relaxed">
                   {product.description}
                 </p>
-                <p className="border-l-2 border-[#C45A32] pl-3 text-xs text-[#57554F] italic">
+                <p className="border-l-2 border-[#ff3b1d] pl-3 text-xs text-[#b5b2a8] italic">
                   {product.editorialNote}
                 </p>
               </div>
 
               {/* Value guarantees */}
               <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="rounded-xl border border-[#E2DFD7] bg-white p-3">
-                  <Truck className="mx-auto h-4 w-4 text-[#141413]" />
-                  <p className="mt-1.5 text-[11px] font-medium text-[#141413]">
+                <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3">
+                  <Truck className="mx-auto h-4 w-4 text-[#f3f1ea]" />
+                  <p className="mt-1.5 text-[11px] font-medium text-[#f3f1ea]">
                     Free Over $250
                   </p>
                 </div>
-                <div className="rounded-xl border border-[#E2DFD7] bg-white p-3">
-                  <RotateCcw className="mx-auto h-4 w-4 text-[#141413]" />
-                  <p className="mt-1.5 text-[11px] font-medium text-[#141413]">
+                <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3">
+                  <RotateCcw className="mx-auto h-4 w-4 text-[#f3f1ea]" />
+                  <p className="mt-1.5 text-[11px] font-medium text-[#f3f1ea]">
                     30-Day Returns
                   </p>
                 </div>
-                <div className="rounded-xl border border-[#E2DFD7] bg-white p-3">
-                  <ShieldCheck className="mx-auto h-4 w-4 text-[#141413]" />
-                  <p className="mt-1.5 text-[11px] font-medium text-[#141413]">
+                <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3">
+                  <ShieldCheck className="mx-auto h-4 w-4 text-[#f3f1ea]" />
+                  <p className="mt-1.5 text-[11px] font-medium text-[#f3f1ea]">
                     5-Yr Warranty
                   </p>
                 </div>
@@ -341,14 +341,14 @@ export function ProductDetailPage() {
                     id: 'specs',
                     title: 'Technical Specifications',
                     content: (
-                      <dl className="divide-y divide-[#EAE7DF]">
+                      <dl className="divide-y divide-[rgba(243,241,234,0.1)]">
                         {product.specifications.map((spec) => (
                           <div
                             key={spec.label}
                             className="flex justify-between gap-4 py-2 text-xs"
                           >
-                            <dt className="text-[#8A867E]">{spec.label}</dt>
-                            <dd className="text-right font-medium text-[#141413]">
+                            <dt className="text-[#807f78]">{spec.label}</dt>
+                            <dd className="text-right font-medium text-[#f3f1ea]">
                               {spec.value}
                             </dd>
                           </div>
@@ -364,14 +364,14 @@ export function ProductDetailPage() {
                         <ul className="space-y-1.5">
                           {product.materials.map((m) => (
                             <li key={m} className="flex items-start gap-2">
-                              <Check className="mt-0.5 h-3.5 w-3.5 text-[#2D6A4F] shrink-0" />
+                              <Check className="mt-0.5 h-3.5 w-3.5 text-[#6fcf97] shrink-0" />
                               <span>{m}</span>
                             </li>
                           ))}
                         </ul>
-                        <div className="border-t border-[#EAE7DF] pt-2.5">
-                          <p className="font-medium text-[#141413] mb-1">Care</p>
-                          <ul className="list-disc pl-4 space-y-1 text-[#57554F]">
+                        <div className="border-t border-[rgba(243,241,234,0.1)] pt-2.5">
+                          <p className="font-medium text-[#f3f1ea] mb-1">Care</p>
+                          <ul className="list-disc pl-4 space-y-1 text-[#b5b2a8]">
                             {product.careInstructions.map((c) => (
                               <li key={c}>{c}</li>
                             ))}
@@ -400,12 +400,12 @@ export function ProductDetailPage() {
         </div>
 
         {/* Reviews Section */}
-        <section id="reviews" className="mt-20 border-t border-[#E2DFD7] pt-14">
+        <section id="reviews" className="mt-20 border-t border-[rgba(243,241,234,0.1)] pt-14">
           <div className="mb-8">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A867E]">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#807f78]">
               Reviews
             </p>
-            <h2 className="mt-1 font-display text-2xl font-semibold text-[#141413]">
+            <h2 className="mt-1 font-display uppercase tracking-[-0.01em] text-2xl text-[#f3f1ea]">
               Owner Impressions
             </h2>
           </div>
@@ -417,12 +417,12 @@ export function ProductDetailPage() {
         </section>
 
         {/* Related Products */}
-        <section className="mt-20 border-t border-[#E2DFD7] pt-14">
+        <section className="mt-20 border-t border-[rgba(243,241,234,0.1)] pt-14">
           <div className="mb-8">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A867E]">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#807f78]">
               Complementary Objects
             </p>
-            <h2 className="mt-1 font-display text-2xl font-semibold text-[#141413]">
+            <h2 className="mt-1 font-display uppercase tracking-[-0.01em] text-2xl text-[#f3f1ea]">
               Pairs Well With
             </h2>
           </div>
@@ -431,13 +431,13 @@ export function ProductDetailPage() {
       </div>
 
       {/* Mobile Sticky Bottom Add Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2DFD7] bg-white/95 p-3 backdrop-blur-md lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[rgba(243,241,234,0.1)] bg-[#08080a]/95 p-3 backdrop-blur-md lg:hidden">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-semibold text-[#141413]">
+            <p className="truncate font-sans font-semibold tracking-[-0.01em] text-sm text-[#f3f1ea]">
               {product.name}
             </p>
-            <p className="font-mono text-xs text-[#57554F]">
+            <p className="font-mono text-xs text-[#b5b2a8]">
               {activeColor?.name} · {formatCurrency(displayPrice)}
             </p>
           </div>
@@ -460,21 +460,21 @@ export function ProductDetailPage() {
         description="Calibrated measurements across available configurations."
       >
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-xl border border-[#E2DFD7]">
+          <div className="overflow-hidden rounded-xl border border-[rgba(243,241,234,0.1)]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#F2F0EB] text-[#57554F]">
+              <thead className="bg-[#17171b] text-[#b5b2a8]">
                 <tr>
                   <th className="px-4 py-3 font-medium">Option</th>
                   <th className="px-4 py-3 font-medium">Calibration / Fit</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2DFD7] bg-white">
+              <tbody className="divide-y divide-[rgba(243,241,234,0.1)] bg-[#111114]">
                 {product.sizes.map((s) => (
                   <tr key={s.id}>
-                    <td className="px-4 py-3 font-medium text-[#141413]">
+                    <td className="px-4 py-3 font-medium text-[#f3f1ea]">
                       {s.label}
                     </td>
-                    <td className="px-4 py-3 text-[#57554F]">
+                    <td className="px-4 py-3 text-[#b5b2a8]">
                       {s.detail ?? 'Standard Studio Specification'}
                     </td>
                   </tr>
@@ -482,7 +482,7 @@ export function ProductDetailPage() {
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-[#8A867E]">
+          <p className="text-xs text-[#807f78]">
             All KOVA apparel is cut with articulated shoulders for effortless
             layering over merino midlayers. Carry capacities are measured to ASTM
             standards.

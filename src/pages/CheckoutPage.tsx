@@ -173,22 +173,22 @@ export function CheckoutPage() {
   if (confirmedOrder) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:py-16 animate-kova-in">
-        <div className="rounded-3xl border border-[#E2DFD7] bg-white p-6 sm:p-10 space-y-8">
-          <div className="flex flex-col items-start gap-4 border-b border-[#E2DFD7] pb-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="rounded-3xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 sm:p-10 space-y-8">
+          <div className="flex flex-col items-start gap-4 border-b border-[rgba(243,241,234,0.1)] pb-6 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[#2D6A4F]">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[#6fcf97]">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
               <div>
-                <p className="font-mono text-xs uppercase tracking-wider text-[#8A867E]">
+                <p className="font-mono text-xs uppercase tracking-wider text-[#807f78]">
                   Order Reference · {confirmedOrder.orderNumber}
                 </p>
-                <h1 className="mt-1 font-display text-2xl font-semibold text-[#141413]">
+                <h1 className="mt-1 font-display uppercase tracking-[-0.01em] leading-[0.95] text-4xl sm:text-5xl text-[#f3f1ea]">
                   Thank you, {confirmedOrder.shippingAddress.firstName}.
                 </h1>
-                <p className="mt-1 text-sm text-[#57554F]">
+                <p className="mt-1 text-sm text-[#b5b2a8]">
                   Confirmation details prepared for{' '}
-                  <span className="font-medium text-[#141413]">
+                  <span className="font-medium text-[#f3f1ea]">
                     {confirmedOrder.shippingAddress.email}
                   </span>
                   .
@@ -200,8 +200,8 @@ export function CheckoutPage() {
             </Badge>
           </div>
 
-          <div className="rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 text-xs text-[#57554F]">
-            <strong className="text-[#141413]">Backend Integration Ready:</strong>{' '}
+          <div className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] p-4 text-xs text-[#b5b2a8]">
+            <strong className="text-[#f3f1ea]">Backend Integration Ready:</strong>{' '}
             This confirmation view reflects the validated frontend payload from{' '}
             <code className="font-mono">checkoutService.submitOrder()</code>.
             Real payment capture and fulfillment webhooks connect here.
@@ -210,10 +210,10 @@ export function CheckoutPage() {
           {/* Details grid */}
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
                 Shipping Destination
               </p>
-              <address className="mt-2 not-italic text-sm text-[#141413] leading-relaxed">
+              <address className="mt-2 not-italic text-sm text-[#f3f1ea] leading-relaxed">
                 {confirmedOrder.shippingAddress.firstName}{' '}
                 {confirmedOrder.shippingAddress.lastName}
                 <br />
@@ -234,21 +234,21 @@ export function CheckoutPage() {
             </div>
             <div className="space-y-4">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
                   Courier & Estimate
                 </p>
-                <p className="mt-1.5 text-sm font-medium text-[#141413]">
+                <p className="mt-1.5 text-sm font-medium text-[#f3f1ea]">
                   {confirmedOrder.shippingMethod.name}
                 </p>
-                <p className="text-xs text-[#57554F]">
+                <p className="text-xs text-[#b5b2a8]">
                   Estimated window: {confirmedOrder.shippingMethod.estimatedDelivery}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78]">
                   Payment Method
                 </p>
-                <p className="mt-1.5 text-sm text-[#141413]">
+                <p className="mt-1.5 text-sm text-[#f3f1ea]">
                   {confirmedOrder.paymentSummary.methodLabel}
                 </p>
               </div>
@@ -256,51 +256,51 @@ export function CheckoutPage() {
           </div>
 
           {/* Itemized Receipt */}
-          <div className="border-t border-[#E2DFD7] pt-6">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A867E] mb-4">
+          <div className="border-t border-[rgba(243,241,234,0.1)] pt-6">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#807f78] mb-4">
               Objects Reserved
             </p>
-            <ul className="divide-y divide-[#EAE7DF]">
+            <ul className="divide-y divide-[rgba(243,241,234,0.1)]">
               {confirmedOrder.items.map((item) => (
                 <li key={item.sku} className="flex items-center justify-between gap-4 py-3">
                   <div className="flex items-center gap-3.5 min-w-0">
                     <img
                       src={item.image}
                       alt={item.name}
-                      className="h-14 w-12 rounded-lg border border-[#E2DFD7] bg-[#F2F0EB] object-cover shrink-0"
+                      className="h-14 w-12 rounded-lg border border-[rgba(243,241,234,0.1)] bg-[#17171b] object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[#141413]">
+                      <p className="truncate text-sm font-medium text-[#f3f1ea]">
                         {item.name}
                       </p>
-                      <p className="text-xs text-[#57554F]">
+                      <p className="text-xs text-[#b5b2a8]">
                         {item.colorName} · {item.sizeLabel} · Qty {item.quantity}
                       </p>
                     </div>
                   </div>
-                  <span className="font-mono text-sm text-[#141413] tabular-nums">
+                  <span className="font-mono text-sm text-[#f3f1ea] tabular-nums">
                     {formatCurrency(item.totalPrice)}
                   </span>
                 </li>
               ))}
             </ul>
 
-            <dl className="mt-4 space-y-2 border-t border-[#E2DFD7] pt-4 text-sm">
-              <div className="flex justify-between text-[#57554F]">
+            <dl className="mt-4 space-y-2 border-t border-[rgba(243,241,234,0.1)] pt-4 text-sm">
+              <div className="flex justify-between text-[#b5b2a8]">
                 <dt>Subtotal</dt>
                 <dd className="font-mono tabular-nums">
                   {formatCurrency(confirmedOrder.subtotal)}
                 </dd>
               </div>
               {confirmedOrder.discountAmount > 0 && (
-                <div className="flex justify-between text-[#2D6A4F]">
+                <div className="flex justify-between text-[#6fcf97]">
                   <dt>Discount</dt>
                   <dd className="font-mono tabular-nums">
                     -{formatCurrency(confirmedOrder.discountAmount)}
                   </dd>
                 </div>
               )}
-              <div className="flex justify-between text-[#57554F]">
+              <div className="flex justify-between text-[#b5b2a8]">
                 <dt>Shipping</dt>
                 <dd className="font-mono tabular-nums">
                   {confirmedOrder.shippingCost === 0
@@ -308,13 +308,13 @@ export function CheckoutPage() {
                     : formatCurrency(confirmedOrder.shippingCost)}
                 </dd>
               </div>
-              <div className="flex justify-between text-[#57554F]">
+              <div className="flex justify-between text-[#b5b2a8]">
                 <dt>Tax</dt>
                 <dd className="font-mono tabular-nums">
                   {formatCurrency(confirmedOrder.taxAmount)}
                 </dd>
               </div>
-              <div className="flex justify-between border-t border-[#E2DFD7] pt-3 text-base font-semibold text-[#141413]">
+              <div className="flex justify-between border-t border-[rgba(243,241,234,0.1)] pt-3 text-base font-semibold text-[#f3f1ea]">
                 <dt>Total</dt>
                 <dd className="font-mono tabular-nums">
                   {formatCurrency(confirmedOrder.total)}
@@ -353,50 +353,50 @@ export function CheckoutPage() {
 
   const orderSummaryContent = (
     <div className="space-y-5">
-      <ul className="divide-y divide-[#EAE7DF] max-h-80 overflow-y-auto pr-1">
+      <ul className="divide-y divide-[rgba(243,241,234,0.1)] max-h-80 overflow-y-auto pr-1">
         {items.map((item) => (
           <li key={item.id} className="flex items-center gap-3.5 py-3">
-            <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#F2F0EB]">
+            <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b]">
               <img
                 src={item.image}
                 alt={item.name}
                 className="h-full w-full object-cover"
               />
-              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#141413] px-1 font-mono text-[10px] font-medium text-white">
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#f3f1ea] px-1 font-mono text-[10px] font-medium text-[#08080a]">
                 {item.quantity}
               </span>
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate font-display text-sm font-medium text-[#141413]">
+              <p className="truncate font-sans font-semibold tracking-[-0.01em] text-sm text-[#f3f1ea]">
                 {item.name}
               </p>
-              <p className="text-xs text-[#57554F]">
+              <p className="text-xs text-[#b5b2a8]">
                 {item.colorName} · {item.sizeLabel}
               </p>
             </div>
-            <span className="font-mono text-sm font-medium text-[#141413] tabular-nums">
+            <span className="font-mono text-sm font-medium text-[#f3f1ea] tabular-nums">
               {formatCurrency(item.unitPrice * item.quantity)}
             </span>
           </li>
         ))}
       </ul>
 
-      <dl className="space-y-2.5 border-t border-[#E2DFD7] pt-4 text-sm">
-        <div className="flex justify-between text-[#57554F]">
+      <dl className="space-y-2.5 border-t border-[rgba(243,241,234,0.1)] pt-4 text-sm">
+        <div className="flex justify-between text-[#b5b2a8]">
           <dt>Subtotal</dt>
           <dd className="font-mono tabular-nums">
             {formatCurrency(summary.subtotal)}
           </dd>
         </div>
         {summary.discountAmount > 0 && (
-          <div className="flex justify-between text-[#2D6A4F]">
+          <div className="flex justify-between text-[#6fcf97]">
             <dt>Promo ({promo?.code})</dt>
             <dd className="font-mono tabular-nums">
               -{formatCurrency(summary.discountAmount)}
             </dd>
           </div>
         )}
-        <div className="flex justify-between text-[#57554F]">
+        <div className="flex justify-between text-[#b5b2a8]">
           <dt>Shipping</dt>
           <dd className="font-mono tabular-nums">
             {summary.shippingCost === 0
@@ -404,13 +404,13 @@ export function CheckoutPage() {
               : formatCurrency(summary.shippingCost)}
           </dd>
         </div>
-        <div className="flex justify-between text-[#57554F]">
+        <div className="flex justify-between text-[#b5b2a8]">
           <dt>Estimated Tax (8.5%)</dt>
           <dd className="font-mono tabular-nums">
             {formatCurrency(summary.taxAmount)}
           </dd>
         </div>
-        <div className="flex justify-between border-t border-[#E2DFD7] pt-3 text-base font-semibold text-[#141413]">
+        <div className="flex justify-between border-t border-[rgba(243,241,234,0.1)] pt-3 text-base font-semibold text-[#f3f1ea]">
           <dt>Total</dt>
           <dd className="font-mono tabular-nums">
             {formatCurrency(summary.total)}
@@ -422,7 +422,7 @@ export function CheckoutPage() {
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 sm:py-12 lg:px-10">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2DFD7] pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[rgba(243,241,234,0.1)] pb-6">
         <div>
           <Breadcrumbs
             items={[
@@ -430,13 +430,13 @@ export function CheckoutPage() {
               { label: 'Checkout' },
             ]}
           />
-          <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[#141413]">
+          <h1 className="mt-2 font-display uppercase leading-[0.95] text-4xl sm:text-5xl tracking-[-0.01em] text-[#f3f1ea]">
             Checkout
           </h1>
         </div>
         <Link
           to="/cart"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#57554F] hover:text-[#141413]"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b5b2a8] hover:text-[#f3f1ea]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Return to Bag</span>
@@ -444,7 +444,7 @@ export function CheckoutPage() {
       </div>
 
       {/* Mobile Collapsible Summary */}
-      <div className="mt-6 lg:hidden rounded-2xl border border-[#E2DFD7] bg-white px-5">
+      <div className="mt-6 lg:hidden rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] px-5">
         <Accordion
           className="border-y-0"
           items={[
@@ -467,7 +467,7 @@ export function CheckoutPage() {
           {submitError && (
             <div
               role="alert"
-              className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-[#B91C1C]"
+              className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-[#ff6b5b]"
             >
               <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
               <div>
@@ -478,15 +478,15 @@ export function CheckoutPage() {
           )}
 
           {/* 1. Customer Information */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5">
+          <section className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-5">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-semibold text-[#141413]">
+              <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
                 1. Customer Information
               </h2>
               {!user && (
                 <Link
                   to="/login"
-                  className="text-xs font-medium text-[#C45A32] hover:underline"
+                  className="text-xs font-medium text-[#ff3b1d] hover:underline"
                 >
                   Have an account? Sign in
                 </Link>
@@ -503,20 +503,20 @@ export function CheckoutPage() {
               error={fieldErrors.email}
             />
 
-            <label className="flex items-center gap-2.5 text-xs text-[#57554F] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-xs text-[#b5b2a8] cursor-pointer">
               <input
                 type="checkbox"
                 checked={subscribeUpdates}
                 onChange={(e) => setSubscribeUpdates(e.target.checked)}
-                className="h-4 w-4 rounded border-[#CBC7BD] accent-[#141413]"
+                className="h-4 w-4 rounded border-[rgba(243,241,234,0.22)] accent-[#ff3b1d]"
               />
               <span>Email me dispatch updates and numbered release notes</span>
             </label>
           </section>
 
           {/* 2. Shipping Address */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5">
-            <h2 className="font-display text-lg font-semibold text-[#141413]">
+          <section className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-5">
+            <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
               2. Shipping Destination
             </h2>
 
@@ -598,8 +598,8 @@ export function CheckoutPage() {
           </section>
 
           {/* 3. Shipping Method */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-4">
-            <h2 className="font-display text-lg font-semibold text-[#141413]">
+          <section className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-4">
+            <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
               3. Delivery Method
             </h2>
 
@@ -616,8 +616,8 @@ export function CheckoutPage() {
                     className={cn(
                       'flex items-center justify-between gap-4 rounded-xl border p-4 cursor-pointer transition-all',
                       selected
-                        ? 'border-[#141413] bg-[#FAF9F6] ring-1 ring-[#141413]'
-                        : 'border-[#E2DFD7] hover:border-[#CBC7BD]'
+                        ? 'border-[#f3f1ea] bg-[#17171b] ring-1 ring-[#f3f1ea]'
+                        : 'border-[rgba(243,241,234,0.1)] hover:border-[rgba(243,241,234,0.22)]'
                     )}
                   >
                     <div className="flex items-start gap-3">
@@ -628,18 +628,18 @@ export function CheckoutPage() {
                         onChange={() =>
                           setShippingMethodId(method.id as ShippingMethodId)
                         }
-                        className="mt-1 h-4 w-4 accent-[#141413]"
+                        className="mt-1 h-4 w-4 accent-[#ff3b1d]"
                       />
                       <div>
-                        <p className="text-sm font-medium text-[#141413]">
+                        <p className="text-sm font-medium text-[#f3f1ea]">
                           {method.name}
                         </p>
-                        <p className="text-xs text-[#57554F]">
+                        <p className="text-xs text-[#b5b2a8]">
                           {method.carrier} · {method.estimatedDays}
                         </p>
                       </div>
                     </div>
-                    <span className="font-mono text-sm font-medium text-[#141413]">
+                    <span className="font-mono text-sm font-medium text-[#f3f1ea]">
                       {isFree ? 'Free' : formatCurrency(method.price)}
                     </span>
                   </label>
@@ -649,18 +649,18 @@ export function CheckoutPage() {
           </section>
 
           {/* 4. Payment UI (Backend Gateway Boundary) */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5">
+          <section className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-semibold text-[#141413]">
+              <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
                 4. Payment Details
               </h2>
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#57554F]">
-                <Lock className="h-3.5 w-3.5 text-[#2D6A4F]" />
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#b5b2a8]">
+                <Lock className="h-3.5 w-3.5 text-[#6fcf97]" />
                 <span>Encrypted Gateway Ready</span>
               </span>
             </div>
 
-            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-3 text-xs text-[#57554F]">
+            <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] px-4 py-3 text-xs text-[#b5b2a8]">
               Payment fields are prepared for backend Stripe / Adyen Elements
               tokenization. No card charges occur in this frontend preview.
             </div>
@@ -684,8 +684,8 @@ export function CheckoutPage() {
                     className={cn(
                       'flex h-12 items-center justify-center gap-2 rounded-xl border text-xs font-medium transition-all cursor-pointer',
                       active
-                        ? 'border-[#141413] bg-[#141413] text-white'
-                        : 'border-[#E2DFD7] bg-white text-[#141413] hover:border-[#141413]'
+                        ? 'border-[#f3f1ea] bg-[#f3f1ea] text-[#08080a]'
+                        : 'border-[rgba(243,241,234,0.1)] bg-[#111114] text-[#f3f1ea] hover:border-[#f3f1ea]'
                     )}
                   >
                     <Icon className="h-4 w-4" />
@@ -734,21 +734,21 @@ export function CheckoutPage() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-[#CBC7BD] bg-[#FAF9F6] p-5 text-center text-xs text-[#57554F]">
+              <div className="rounded-xl border border-dashed border-[rgba(243,241,234,0.22)] bg-[#17171b] p-5 text-center text-xs text-[#b5b2a8]">
                 Upon submission, the backend will initialize a{' '}
-                <strong className="text-[#141413]">
+                <strong className="text-[#f3f1ea]">
                   {paymentMethod === 'apple_pay' ? 'Apple Pay' : 'Klarna'}
                 </strong>{' '}
                 authorization session.
               </div>
             )}
 
-            <label className="flex items-center gap-2.5 text-xs text-[#57554F] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-xs text-[#b5b2a8] cursor-pointer">
               <input
                 type="checkbox"
                 checked={billingSame}
                 onChange={(e) => setBillingSame(e.target.checked)}
-                className="h-4 w-4 rounded border-[#CBC7BD] accent-[#141413]"
+                className="h-4 w-4 rounded border-[rgba(243,241,234,0.22)] accent-[#ff3b1d]"
               />
               <span>Billing address matches shipping destination</span>
             </label>
@@ -767,8 +767,8 @@ export function CheckoutPage() {
 
         {/* Right: Sticky Desktop Summary */}
         <aside className="hidden lg:block lg:col-span-5">
-          <div className="sticky top-24 rounded-2xl border border-[#E2DFD7] bg-white p-6">
-            <h2 className="font-display text-lg font-semibold text-[#141413] mb-4">
+          <div className="sticky top-24 rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6">
+            <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea] mb-4">
               Order Summary
             </h2>
             {orderSummaryContent}

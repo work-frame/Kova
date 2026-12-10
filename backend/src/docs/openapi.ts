@@ -5,7 +5,7 @@ export const openApiDocument = {
   openapi: '3.1.0',
   info: {
     title: 'KOVA Marketplace API',
-    version: '0.1.0',
+    version: '0.2.0',
     description: 'Buyers, sellers and admin for the KOVA marketplace. Amounts are in naira (NGN).',
   },
   servers: [{ url: '/api/v1' }],
@@ -20,8 +20,63 @@ export const openApiDocument = {
         responses: { 200: { description: 'Ready' }, 503: { description: 'A dependency is down' } },
       },
     },
+    '/auth/register': {
+      post: { tags: ['Auth'], summary: 'Create an account and sign in (sets refresh cookie)', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/login': {
+      post: { tags: ['Auth'], summary: 'Sign in (rate limited; generic errors)', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/refresh': {
+      post: { tags: ['Auth'], summary: 'Rotate refresh cookie, get a new access token (needs X-KOVA-Client + allowed Origin)', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/logout': {
+      post: { tags: ['Auth'], summary: 'End this session (needs X-KOVA-Client + allowed Origin)', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/logout-all': {
+      post: { tags: ['Auth'], summary: 'End every session', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/me': {
+      get: { tags: ['Auth'], summary: 'Current user', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/forgot-password': {
+      post: { tags: ['Auth'], summary: 'Email a reset link (always 200)', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/reset-password': {
+      post: { tags: ['Auth'], summary: 'Set a new password with the emailed token; ends all sessions', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/verify-email': {
+      post: { tags: ['Auth'], summary: 'Confirm email with the emailed token', responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/auth/resend-verification': {
+      post: { tags: ['Auth'], summary: 'Send another verification email', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/profile': {
+      get: { tags: ['Account'], summary: 'Read or update the profile (strict fields)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+      patch: { tags: ['Account'], summary: 'Read or update the profile (strict fields)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/change-password': {
+      post: { tags: ['Account'], summary: 'Change password; other devices signed out', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/sessions': {
+      get: { tags: ['Account'], summary: 'Signed-in devices', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/sessions/{id}': {
+      delete: { tags: ['Account'], summary: 'End one of your sessions', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/addresses': {
+      get: { tags: ['Account'], summary: 'Address book', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+      post: { tags: ['Account'], summary: 'Address book', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/addresses/{id}': {
+      patch: { tags: ['Account'], summary: 'Update or delete one of your addresses', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+      delete: { tags: ['Account'], summary: 'Update or delete one of your addresses', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/account/addresses/{id}/default': {
+      post: { tags: ['Account'], summary: 'Make an address the default', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
   },
   components: {
+    securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
     schemas: {
       ApiError: {
         type: 'object',

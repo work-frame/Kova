@@ -30,3 +30,11 @@ export function validate(parts: Parts): RequestHandler {
     next();
   };
 }
+
+/** Success envelope used by every endpoint: { data, meta } (matches the frontend ApiResponse type). */
+export function ok<T>(res: Response, data: T, status = 200) {
+  res.status(status).json({
+    data,
+    meta: { requestId: String(res.req.id ?? ''), timestamp: new Date().toISOString() },
+  });
+}

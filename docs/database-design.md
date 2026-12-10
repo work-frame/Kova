@@ -6,7 +6,10 @@ converts to naira.
 ```mermaid
 erDiagram
   users ||--o| sellers : "owns store"
-  users ||--o{ auth_tokens : has
+  users ||--o{ sessions : "signed in on"
+  sessions ||--o{ auth_tokens : "refresh tokens"
+  users ||--o{ audit_events : "security log"
+  users ||--o{ idempotency_keys : has
   users ||--o{ addresses : has
   users ||--o| carts : has
   users ||--o{ wishlist_items : saves
@@ -27,6 +30,8 @@ erDiagram
   sellers ||--o{ seller_orders : fulfils
   seller_orders ||--o{ order_items : contains
   orders ||--o{ order_events : timeline
+  orders ||--o{ payments : "paid by"
+  coupons ||--o{ coupon_redemptions : used
 ```
 
 ## Why each table exists
@@ -34,7 +39,10 @@ erDiagram
 | Table | Why |
 |---|---|
 | users | One login for buyers, sellers and admins. `role` = CUSTOMER or ADMIN; selling is a separate store record, so a seller can also buy. |
-| auth_tokens | Refresh, password-reset and email-verify tokens in one table, stored as SHA-256 hashes. `family_id` enables refresh-token reuse detection. Separate tables would duplicate identical columns. |
+| sessions | One row per signed-in device: expiry, persistent flag, last used, revoked time + reason. Checked on every request so revocation is immediate. |
+| auth_tokens | Refresh, password-reset and email-verify tokens in one table, stored as SHA-256 hashes. Refresh tokens belong to a session and are single-use. |
+| audit_events | Security log: sign-ins, failures, session ends, password changes, attack signals. |
+| idempotency_keys | Replay protection for checkout and payment start: (user, scope, key) unique, request hash, saved response. |
 | addresses | Address book; a partial unique index allows only one default per user. |
 | sellers | Store profile, approval status, commission. |
 | categories | Shop sections (Modular Carry, Technical Apparel, Desk Instruments, Travel Systems). |
@@ -45,13 +53,19 @@ erDiagram
 | reviews | One review per buyer per product, rating 1-5. |
 | carts / cart_items | Server-side bag, one per account. |
 | wishlist_items | Saved products (composite key user + product). |
-| coupons | Percent or fixed discounts with limits and dates. |
+| coupons | Percent or fixed discounts with total and per-customer limits and dates. |
+| coupon_redemptions | One row per order using a coupon: reserved at checkout, confirmed on payment, released on cancel/expiry. |
 | shipping_rates | Delivery options by zone, editable from admin. |
 | orders | Buyer order with snapshots of address and totals. CHECK: total = subtotal - discount + shipping + VAT. `(user_id, idempotency_key)` unique stops duplicate orders. |
 | seller_orders | Per-store part of an order, with commission and tracking. |
 | order_items | Snapshot of name, SKU, price at purchase. Survives product/variant deletion. |
 | order_events | Status history for tracking timelines and audit. |
+| payments | Payment attempts: unique (provider, reference); partial unique index allows one open attempt per order. Paid only after server-side verification. |
+| webhook_events | Every provider webhook once: unique (provider, event_id) makes replays harmless. |
 | newsletter_subscribers | Email signups. |
 
-**Not created (yet):** separate `roles`, `inventory` and `wishlists` tables (no need with two roles, stock on
-variants, one wishlist per user). `payments` and seller payout tables arrive in the payments phase.
+**Not created:** separate `roles`, `inventory` and `wishlists` tables (two roles, stock on variants, one wishlist
+per user). Seller payout and admin MFA tables arrive in their phases.
+
+Migrations: `0000_init` (catalogue, shopping, orders), `0001_security_sessions` (sessions, audit, idempotency,
+coupon redemptions, payments, webhook events).

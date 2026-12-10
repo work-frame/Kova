@@ -4,7 +4,7 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-10 (Session 1)
-Current phase: **Phase 3: Backend foundation done. Next: auth + accounts module.**
+Current phase: **Phase 4: Auth, sessions and accounts done (85 tests). Next: product catalogue + inventory API.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -33,9 +33,9 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Database | PostgreSQL 16 (21 tables, SQL migrations in backend/drizzle) | In use |
 | ORM | Drizzle ORM 0.45 + drizzle-kit 0.31 (Prisma dropped, see ADR 0001) | In use |
 | Validation | Zod 4 (env + requests) | In use |
-| Auth | JWT access token + rotating refresh token (httpOnly cookie) | Proposed, needs approval |
+| Auth | 15-min JWT + rotating hashed refresh token in HttpOnly SameSite=Strict cookie; sessions table | In use (ADR 0003) |
 | Password hashing | Argon2id | Proposed |
-| Cache / rate limit | Redis (only for rate limiting and login throttling at first) | Proposed |
+| Cache / rate limit | Redis: express-rate-limit + rate-limit-redis, login guard, refresh grace | In use |
 | Local dev | docker-compose.yml: Postgres 16, Redis 7, Mailpit | In use |
 | API docs | OpenAPI 3.1 at /api/docs | In use |
 | Tests | Vitest 3 + Supertest against kova_test database | In use (20 passing) |
@@ -109,7 +109,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 1. Repository audit, **done**
 2. Architecture and database design, **done, approved**
 3. Backend foundation, **done**
-4. Core backend modules: auth + accounts **next**, then catalogue, bag, wishlist, checkout/orders, seller portal API
+4. Core backend modules: **auth + sessions + accounts done**; next: catalogue + inventory, then bag + wishlist, checkout + orders, seller portal API
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -136,9 +136,14 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 - 2026-12-10: **Backend plan approved:** marketplace model, accounts required to buy, seller + admin portals, `backend/` folder.
 - 2026-12-10: **Backend foundation built and tested:** Express 5 app, env validation, pino logging with secret redaction, request ids, helmet, CORS (frontend origin + credentials), central error format, health + readiness checks, OpenAPI docs, graceful shutdown, Dockerfile, docker-compose (Postgres, Redis, Mailpit).
 - 2026-12-10: **Database:** Drizzle schema (21 tables), first SQL migration, seed with 13 products / 48 variants under KOVA Studio, admin + demo buyer, delivery rates, coupons. Seed is safe to repeat. ADR 0001 (Drizzle), ADR 0002 (marketplace).
+- 2026-12-10: **Security requirements approved** (with reviewer changes): no account-wide lockout, concurrent-refresh grace, email verification only for sensitive features, environment-driven domains/cookies/proxies, admin MFA before launch. Sellers kept (owner decision).
+- 2026-12-10: **Auth + sessions + accounts built:** register, login (login guard + IP cap), refresh rotation with 30 s concurrent grace and theft detection, logout, logout-all, me, forgot/reset password, email verification, change password, sessions list + end one, session limits (customer 10, admin 3 x 8 h), profile, address book. Migration `0001_security_sessions` adds sessions, audit_events, idempotency_keys, coupon_redemptions, payments, webhook_events.
+- 2026-12-10: **Docs:** security-architecture.md, session-management.md, api-protection.md, ADR 0003; database-design.md updated.
 - 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
 
-**Backend verified:** `tsc` clean, build OK, 20 integration tests pass (health, error format, CORS, security headers, 10 database rules, money maths), server boots and reports DB + Redis ready.
+**Backend verified (auth phase):** 85 tests pass: auth (18), sessions incl. concurrent refresh, theft detection, CSRF, revocation, limits (19), rate limits incl. no-lockout and attack signal (10), account incl. mass assignment and IDOR (14), schema incl. duplicate payment/webhook/idempotency rules (16), health (8).
+
+**Backend verified (foundation):** `tsc` clean, build OK, 20 integration tests pass (health, error format, CORS, security headers, 10 database rules, money maths), server boots and reports DB + Redis ready.
 
 **Verified (session 1, round 2):** hero at 360/390/1440 px, logo in navbar, footer, sign-in, preloader; no page errors.
 
@@ -157,6 +162,8 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 - Wishlist is stored per browser, not per member, until the backend exists.
 - Cart totals, shipping and tax are computed in the browser. The backend must recompute them (brief rule).
 - No lint script (ESLint not set up).
+- Dev-only audit findings (Vitest 3 / drizzle-kit transitive deps); production deps: 0 vulnerabilities. Retry Vitest 4 when its npm install bug is fixed.
+- Admin MFA not built yet (required before production launch).
 
 ## 12. Technical decisions
 
@@ -184,4 +191,4 @@ Not started. Hosting target not chosen.
 
 ## Next exact task
 
-Auth + accounts module: register, login, refresh rotation with reuse detection, logout, me, forgot/reset password, email verification (via Mailpit), change password, login rate limiting (Redis), profile + addresses endpoints. Tests for each, including failure cases.
+Product catalogue + inventory API: public product list (search, category, price, colour, stock, rating filters, sort, pagination), product detail with colours/sizes/variants/colourway images, related products, categories, home highlights; BROWSE rate limit; only ACTIVE products from APPROVED sellers visible. Tests for filters, pagination and visibility rules.

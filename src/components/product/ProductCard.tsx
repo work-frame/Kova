@@ -193,6 +193,9 @@ export function ProductCard({ product, className }: ProductCardProps) {
                 />
               );
             })}
+            <span className="ml-1 max-w-[9rem] truncate text-[11px] text-[#807f78]" aria-live="polite">
+              {activeColor?.name}
+            </span>
           </div>
 
           <Rating value={product.rating} count={product.reviewCount} showNumeric={false} />

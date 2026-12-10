@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, MapPin, Package } from 'lucide-react';
+import { ArrowRight, Package } from 'lucide-react';
 import { Order, SavedAddress } from '@/types';
 import { accountService } from '@/services/accountService';
 import { useAuth } from '@/context/AuthContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { Badge, Skeleton } from '@/components/ui';
 import { formatCurrency, formatDate } from '@/utils/format';
+import { useToast } from '@/context/ToastContext';
+import { DeliveryAddressCard } from '@/components/account/DeliveryAddressCard';
 
 export function AccountProfilePage() {
-  const { user, recentOrders } = useAuth();
+  const { user, recentOrders, updateUser } = useAuth();
+  const { showToast } = useToast();
   const { wishlistIds } = useWishlist();
 
   const [orders, setOrders] = useState<Order[]>([]);
@@ -18,15 +21,15 @@ export function AccountProfilePage() {
 
   useEffect(() => {
     Promise.all([
-      accountService.getOrders(),
-      accountService.getSavedAddresses(),
+      accountService.getOrders(user?.id ?? ''),
+      accountService.getSavedAddresses(user?.id ?? ''),
     ])
       .then(([ordRes, addrRes]) => {
         setOrders([...recentOrders, ...ordRes.data]);
         setAddresses(addrRes.data);
       })
       .finally(() => setLoading(false));
-  }, [recentOrders]);
+  }, [recentOrders, user?.id]);
 
   const defaultAddr = addresses.find((a) => a.isDefault) ?? addresses[0];
   const latestOrder = orders[0];
@@ -89,34 +92,37 @@ export function AccountProfilePage() {
               </div>
               <div>
                 <dt className="text-xs text-[#807f78]">Phone</dt>
-                <dd className="text-[#f3f1ea]">{user.phone ?? 'Not set'}</dd>
+                <dd className="text-[#f3f1ea]">
+                  {user.phone || (
+                    <Link to="/account/settings" className="text-[#ff3b1d] hover:underline">
+                      Add phone number
+                    </Link>
+                  )}
+                </dd>
               </div>
             </dl>
           )}
         </div>
 
-        <div className="rounded-2xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display uppercase tracking-[-0.01em] text-lg text-[#f3f1ea]">
-              Default Destination
-            </h2>
-            <MapPin className="h-4 w-4 text-[#807f78]" />
-          </div>
-          {loading ? (
-            <Skeleton className="h-20 w-full" />
-          ) : defaultAddr ? (
-            <div className="text-sm text-[#f3f1ea] leading-relaxed">
-              <p className="font-medium">{defaultAddr.label}</p>
-              <p className="text-[#b5b2a8] mt-1">
-                {defaultAddr.addressLine1}
-                <br />
-                {defaultAddr.city}, {defaultAddr.state} {defaultAddr.postalCode}
-                <br />
-                {defaultAddr.country}
-              </p>
-            </div>
-          ) : null}
-        </div>
+        <DeliveryAddressCard
+          loading={loading}
+          address={defaultAddr}
+          onSave={async (draft) => {
+            if (!user) return;
+            const res = await accountService.saveAddress(user.id, {
+              ...draft,
+              id: defaultAddr?.id,
+              label: defaultAddr?.label ?? 'Delivery address',
+              firstName: user.firstName,
+              lastName: user.lastName,
+              phone: draft.phone,
+            });
+            setAddresses(res.data);
+            if (draft.phone && !user.phone) updateUser({ phone: draft.phone });
+            showToast({ variant: 'success', title: 'Delivery address saved' });
+          }}
+          defaultPhone={user?.phone ?? ''}
+        />
       </div>
 
       {/* Latest Order */}
@@ -165,7 +171,20 @@ export function AccountProfilePage() {
               <ArrowRight className="h-4 w-4 text-[#807f78]" />
             </div>
           </Link>
-        ) : null}
+        ) : (
+          <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-[rgba(243,241,234,0.22)] bg-[#17171b] p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-[#b5b2a8]">
+              No orders yet. Your first order will show up here with live tracking.
+            </p>
+            <Link
+              to="/shop"
+              className="inline-flex items-center gap-1 text-sm font-medium text-[#f3f1ea] hover:text-[#ff6a3d]"
+            >
+              <span>Start shopping</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );

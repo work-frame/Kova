@@ -4,9 +4,9 @@ import { cn } from '@/utils/cn';
 
 const PRICE_PRESETS = [
   { label: 'All Prices', min: undefined, max: undefined },
-  { label: 'Under $150', min: undefined, max: 150 },
-  { label: '$150 – $300', min: 150, max: 300 },
-  { label: '$300+', min: 300, max: undefined },
+  { label: 'Under ₦200,000', min: undefined, max: 200000 },
+  { label: '₦200,000 - ₦400,000', min: 200000, max: 400000 },
+  { label: '₦400,000+', min: 400000, max: undefined },
 ];
 
 const COLOR_FILTERS = [

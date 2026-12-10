@@ -158,7 +158,11 @@ export function ProductDetailPage() {
           {/* Gallery */}
           <div className="lg:col-span-7">
             <ProductGallery
-              images={product.images}
+              images={
+                activeColor?.image
+                  ? [activeColor.image, ...product.images.filter((img) => img !== activeColor.image)]
+                  : product.images
+              }
               productName={product.name}
               activeImageOverride={activeColor?.image}
             />
@@ -316,7 +320,7 @@ export function ProductDetailPage() {
                 <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3">
                   <Truck className="mx-auto h-4 w-4 text-[#f3f1ea]" />
                   <p className="mt-1.5 text-[11px] font-medium text-[#f3f1ea]">
-                    Free Over $250
+                    Free over ₦350k
                   </p>
                 </div>
                 <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#111114] p-3">
@@ -388,7 +392,7 @@ export function ProductDetailPage() {
                         Orders placed before 14:00 local hub time dispatch the
                         same business day in plastic-free FSC kraft packaging.
                         Complimentary insured courier shipping applies on orders
-                        over $250. Unworn, undamaged items may be returned within
+                        over ₦350,000. Unworn, undamaged items may be returned within
                         30 days at no cost.
                       </p>
                     ),

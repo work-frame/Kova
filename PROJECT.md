@@ -50,7 +50,7 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 - **Mocks (`src/mocks/`):** `products.ts` (13 products), `categories.ts`, `reviews.ts` (+ testimonials), `orders.ts` (mock user, addresses, orders).
 - **Types (`src/types/`):** `product`, `cart`, `order`, `user`, `api` (`ApiResponse`, `ApiError`).
 - **Admin UI:** none exists.
-- **Currency:** prices are in USD, tax shown at 8.5%, US address form.
+- **Market:** Nigeria. NGN prices, 7.5% VAT, Nigerian states, worldwide country list.
 
 ## 4. Backend architecture (proposed, pending audit)
 
@@ -107,7 +107,7 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 | Cart | `CartContext` + localStorage only, totals computed client-side | No |
 | Wishlist | `WishlistContext` + localStorage only | No |
 | Checkout / promo codes | `checkoutService` mock | No |
-| Payment | Form only, no provider. Card fields are UI placeholders | No |
+| Payment | Method picker only (Card / Bank Transfer / USSD); provider pending | No |
 | Account profile, addresses | `accountService` mock | No |
 | Order history / detail | `accountService` mock (`MOCK_ORDERS`) | No |
 | Newsletter | `accountService.subscribeNewsletter` mock | No |
@@ -134,6 +134,12 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 - 2026-12-10: Fixed the fixed navbar covering breadcrumbs on every page except home (`pt-20` on `<main>`).
 - 2026-12-10: **Brand logo added** from the supplied K-mark designs. Rebuilt as exact vectors: K mark on a 45° grid (stroke 7/100), wordmark from Outfit Medium outlines. Component `src/components/brand/Logo.tsx` (`KovaMark`, `KovaWordmark`, `KovaLockup`, all `currentColor`). Used in navbar (mark only on phones), footer, sign-in panel and preloader (red mark). Favicon `public/favicon.svg`, `apple-touch-icon.png`, `theme-color`. Source SVGs in `public/brand/`.
 - 2026-12-10: **Mobile hero fixed.** Below 640 px the product photo was absolutely positioned at 82% width and covered the copy, buttons and the red KOVA STUDIO type. On phones it now sits in the page flow under the buttons, fades into the canvas, and the red name overlaps its lower edge. Scroll cue hidden on phones. Desktop composition unchanged.
+- 2026-12-10: **Market set to Nigeria.** Prices in naira (USD x 1,400, rounded to N5,000; CBN NFEM was ~N1,389/$ on 7 Dec 2026). VAT 7.5% (Nigeria Tax Act 2025). Settings in `src/config/store.ts` (currency, locale `en-NG`, VAT, free-delivery threshold N350,000, 36 states + FCT). Footer, home copy, demo member (Adaeze Okafor, Lekki), sample orders, reviewer names and cities all localized. Material origins (Japanese membranes, Swiss movement, Italian leather) kept: they describe sourcing, not the store's location.
+- 2026-12-10: **Worldwide delivery.** Country picker with ~170 countries (Nigeria first). Nigeria: Standard N5,000 (free over N350k), Express N12,000, Same-Day Lagos N15,000. Abroad: International Express N95,000, VAT 0% (exports zero-rated), duties paid by recipient, card only. Courier names are placeholders.
+- 2026-12-10: **Payment methods** changed to Card / Bank Transfer / USSD (Nigeria) and Card (abroad). Raw card inputs removed: the provider's hosted window will collect card details, so KOVA never handles card numbers.
+- 2026-12-10: **Accounts fixed.** New accounts no longer inherit the demo member's orders, address and phone. Sample data belongs to the demo member only; orders placed at checkout are stored per member. Profile has an editable Delivery Address card (empty state + form); checkout pre-fills from it and can save/update it.
+- 2026-12-10: **Colour swatches.** Swatch taps now change the photo on cards and the product page, and the card shows the colour name. Colourway photos made by recolouring only the product in existing photos: Monolith (Deep Slate, Limestone), Kinto (Obsidian), Merino (Obsidian, Raw Oat), Radius (Obsidian). Others still need real photos per colour (see Known gaps).
+- 2026-12-10: **Naming:** "Bag" used everywhere; route renamed `/bag` (`/cart` redirects).
 - 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
 
 **Verified (session 1, round 2):** hero at 360/390/1440 px, logo in navbar, footer, sign-in, preloader; no page errors.
@@ -149,21 +155,21 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 ## 11. Known bugs / gaps
 
 - No cart or wishlist service: both live only in localStorage until the backend exists.
+- Colourway photos missing for: Transit sling, Archive rolltop, Aero shell (Moss, Clay), Solstice overcoat, Datum folio, Field timepiece, Bridle folio, Flight kit. Their photos are scene shots or multi-item shots, so recolouring is not reliable. Needs product photography per colour.
+- Wishlist is stored per browser, not per member, until the backend exists.
 - Cart totals, shipping and tax are computed in the browser. The backend must recompute them (brief rule).
-- Checkout copy mentions Stripe / Adyen and Apple Pay / Klarna; these will change once a payment provider is approved.
-- Prices and forms are USD / US-only; may need NGN depending on the payment decision.
 - No lint script (ESLint not set up).
 
 ## 12. Technical decisions
 
 Open decisions needing your approval:
 
-1. **Payment provider:** Paystack vs Flutterwave. Depends on target market (Nigeria only, or wider Africa / international cards) and currency (NGN, USD, both).
+1. **Payment provider:** Paystack vs Flutterwave. Market decided: Nigeria, priced in NGN, with worldwide shipping (international customers pay by card in NGN).
 2. **Guest carts:** proposal is a guest cart keyed by an httpOnly cookie ID, merged into the user cart on login.
 3. **Token storage:** access token in memory, refresh token in an httpOnly Secure SameSite cookie, rotated on every refresh with reuse detection.
 4. **Prisma vs alternatives:** default Prisma unless the audit shows a reason not to.
 5. **Admin UI:** build inside the existing frontend or as a separate app, decided after checking what exists.
-6. **Shipping rules:** flat rate, weight-based, or zone-based? Free-shipping threshold?
+6. **Shipping rules:** zone-based placeholder rates in place (see completed tasks); confirm real courier contracts and prices.
 7. **Email provider** for verification and password reset (Resend, Mailgun, SMTP).
 
 ADRs will live in `docs/adr/`.

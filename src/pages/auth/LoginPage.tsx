@@ -42,7 +42,7 @@ export function LoginPage() {
     loginAsDemoMember();
     showToast({
       variant: 'success',
-      title: 'Signed in as Clara Vance',
+      title: 'Signed in as Adaeze Okafor',
       description: 'Previewing Member Account experience.',
     });
     navigate('/account');
@@ -133,7 +133,7 @@ export function LoginPage() {
       </div>
 
       <Button variant="outline" fullWidth onClick={handleDemoLogin}>
-        Continue as Demo Member (Clara Vance)
+        Continue as Demo Member (Adaeze Okafor)
       </Button>
 
       <p className="text-center text-sm text-[#b5b2a8]">

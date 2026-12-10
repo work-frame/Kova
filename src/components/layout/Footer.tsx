@@ -49,7 +49,7 @@ export function Footer() {
               Precision objects for daily motion.
             </p>
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-[#807f78]">
-              Engineered in Copenhagen & San Francisco. Bredgade 45 · 548 Market St.
+              Designed in Lagos. 14 Admiralty Way, Lekki Phase 1, Lagos.
             </p>
           </div>
 
@@ -88,7 +88,7 @@ export function Footer() {
               {[
                 { label: 'Member Account', to: '/account' },
                 { label: 'Track an Order', to: '/account/orders' },
-                { label: 'Shopping Bag', to: '/cart' },
+                { label: 'Shopping Bag', to: '/bag' },
                 { label: 'Saved Wishlist', to: '/account/wishlist' },
               ].map((link) => (
                 <li key={link.to}>
@@ -107,7 +107,7 @@ export function Footer() {
           {/* Copyright */}
           <div className="lg:col-span-3 lg:text-right flex flex-col justify-between gap-4">
             <p className="font-mono text-xs uppercase tracking-[0.18em] text-[#807f78]">
-              5-Year Hardware Guarantee · USD ($)
+              5-Year Hardware Guarantee · NGN (₦)
             </p>
             <p className="text-[13px] uppercase tracking-[0.18em] text-[#807f78]">
               © {new Date().getFullYear()} KOVA Studio Objects. All rights reserved.

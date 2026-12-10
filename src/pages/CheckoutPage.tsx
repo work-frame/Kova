@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Building2,
   CreditCard,
   Lock,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
-  Truck,
 } from 'lucide-react';
 import {
   Order,
@@ -17,7 +17,10 @@ import {
   ShippingAddress,
   ShippingMethodId,
 } from '@/types';
-import { checkoutService, SHIPPING_METHODS } from '@/services/checkoutService';
+import { checkoutService, shippingMethodsFor } from '@/services/checkoutService';
+import { accountService } from '@/services/accountService';
+import { AddressFields, validateAddress } from '@/components/account/AddressFields';
+import { STORE } from '@/config/store';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -27,19 +30,10 @@ import {
   Button,
   EmptyState,
   Input,
-  Select,
 } from '@/components/ui';
 import { formatCurrency } from '@/utils/format';
 import { cn } from '@/utils/cn';
 
-const COUNTRIES = [
-  { value: 'United States', label: 'United States' },
-  { value: 'Canada', label: 'Canada' },
-  { value: 'United Kingdom', label: 'United Kingdom' },
-  { value: 'Denmark', label: 'Denmark' },
-  { value: 'Germany', label: 'Germany' },
-  { value: 'Japan', label: 'Japan' },
-];
 
 export function CheckoutPage() {
   const navigate = useNavigate();
@@ -48,6 +42,8 @@ export function CheckoutPage() {
     promo,
     shippingMethodId,
     setShippingMethodId,
+    destinationCountry,
+    setDestinationCountry,
     summary,
     clearCart,
   } = useCart();
@@ -71,19 +67,49 @@ export function CheckoutPage() {
     city: '',
     state: '',
     postalCode: '',
-    country: 'United States',
+    country: destinationCountry,
   });
+  const [saveAddress, setSaveAddress] = useState(true);
+  const [hasSavedAddress, setHasSavedAddress] = useState(false);
 
-  // Payment UI fields (only for frontend layout/validation; never charged locally)
-  const [cardHolder, setCardHolder] = useState('');
-  const [cardNumberPreview, setCardNumberPreview] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvc, setCardCvc] = useState('');
+  // Prefill from the customer's saved delivery address
+  useEffect(() => {
+    if (!user) return;
+    accountService.getSavedAddresses(user.id).then((res) => {
+      const saved = res.data.find((a) => a.isDefault) ?? res.data[0];
+      if (!saved) return;
+      setHasSavedAddress(true);
+      setAddress((prev) => ({
+        ...prev,
+        phone: prev.phone || saved.phone,
+        addressLine1: saved.addressLine1,
+        addressLine2: saved.addressLine2 ?? '',
+        city: saved.city,
+        state: saved.state,
+        postalCode: saved.postalCode,
+        country: saved.country,
+      }));
+      setDestinationCountry(saved.country);
+    });
+  }, [user, setDestinationCountry]);
+
+  const domestic = address.country === STORE.country;
+  const availableMethods = shippingMethodsFor(address.country);
+
+  // Keep delivery option and payment method valid for the destination
+  useEffect(() => {
+    if (!availableMethods.some((m) => m.id === shippingMethodId)) {
+      setShippingMethodId(availableMethods[0].id as ShippingMethodId);
+    }
+    if (!domestic && paymentMethod !== 'card') setPaymentMethod('card');
+  }, [address.country]); // eslint-disable-line react-hooks/exhaustive-deps
+
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const updateField = (field: keyof ShippingAddress, value: string) => {
     setAddress((prev) => ({ ...prev, [field]: value }));
+    if (field === 'country') setDestinationCountry(value);
     if (fieldErrors[field]) {
       setFieldErrors((prev) => {
         const next = { ...prev };
@@ -101,27 +127,7 @@ export function CheckoutPage() {
     if (!address.firstName.trim()) errors.firstName = 'First name is required.';
     if (!address.lastName.trim()) errors.lastName = 'Last name is required.';
     if (!address.phone.trim()) errors.phone = 'Phone number is required.';
-    if (!address.addressLine1.trim()) {
-      errors.addressLine1 = 'Street address is required.';
-    }
-    if (!address.city.trim()) errors.city = 'City is required.';
-    if (!address.state.trim()) errors.state = 'State / Region is required.';
-    if (!address.postalCode.trim()) {
-      errors.postalCode = 'Postal code is required.';
-    }
-
-    if (paymentMethod === 'card') {
-      if (!cardHolder.trim()) errors.cardHolder = 'Name on card is required.';
-      if (cardNumberPreview.replace(/\s+/g, '').length < 12) {
-        errors.cardNumber = 'Enter card number digits for gateway handoff.';
-      }
-      if (!/^\d{2}\/\d{2}$/.test(cardExpiry.trim())) {
-        errors.cardExpiry = 'Use MM/YY format.';
-      }
-      if (cardCvc.trim().length < 3) {
-        errors.cardCvc = 'Enter 3–4 digit security code.';
-      }
-    }
+    Object.assign(errors, validateAddress({ ...address, addressLine2: address.addressLine2 ?? '' }));
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -143,7 +149,7 @@ export function CheckoutPage() {
         shippingMethodId,
         paymentIntent: {
           method: paymentMethod,
-          paymentTokenPlaceholder: 'pending_backend_gateway_token',
+          paymentTokenPlaceholder: 'pending_payment_provider_reference',
           billingSameAsShipping: billingSame,
         },
         promoCode: promo?.code,
@@ -155,6 +161,20 @@ export function CheckoutPage() {
       });
 
       recordOrder(res.data);
+      if (user && saveAddress) {
+        await accountService.saveAddress(user.id, {
+          label: 'Delivery address',
+          firstName: address.firstName,
+          lastName: address.lastName,
+          phone: address.phone,
+          addressLine1: address.addressLine1,
+          addressLine2: address.addressLine2,
+          city: address.city,
+          state: address.state,
+          postalCode: address.postalCode,
+          country: address.country,
+        });
+      }
       clearCart();
       setConfirmedOrder(res.data);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -309,7 +329,7 @@ export function CheckoutPage() {
                 </dd>
               </div>
               <div className="flex justify-between text-[#b5b2a8]">
-                <dt>Tax</dt>
+                <dt>VAT</dt>
                 <dd className="font-mono tabular-nums">
                   {formatCurrency(confirmedOrder.taxAmount)}
                 </dd>
@@ -405,7 +425,7 @@ export function CheckoutPage() {
           </dd>
         </div>
         <div className="flex justify-between text-[#b5b2a8]">
-          <dt>Estimated Tax (8.5%)</dt>
+          <dt>{summary.vatLabel}</dt>
           <dd className="font-mono tabular-nums">
             {formatCurrency(summary.taxAmount)}
           </dd>
@@ -426,7 +446,7 @@ export function CheckoutPage() {
         <div>
           <Breadcrumbs
             items={[
-              { label: 'Bag', to: '/cart' },
+              { label: 'Bag', to: '/bag' },
               { label: 'Checkout' },
             ]}
           />
@@ -435,7 +455,7 @@ export function CheckoutPage() {
           </h1>
         </div>
         <Link
-          to="/cart"
+          to="/bag"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b5b2a8] hover:text-[#f3f1ea]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -537,64 +557,37 @@ export function CheckoutPage() {
               />
             </div>
 
+            <AddressFields
+              value={{ ...address, addressLine2: address.addressLine2 ?? '' }}
+              onChange={(field, value) => updateField(field, value)}
+              errors={fieldErrors}
+            />
+
             <Input
-              label="Street Address"
+              label="Phone for Courier"
+              type="tel"
               required
-              placeholder="548 Market Street"
-              value={address.addressLine1}
-              onChange={(e) => updateField('addressLine1', e.target.value)}
-              error={fieldErrors.addressLine1}
+              placeholder={domestic ? '+234 803 000 0000' : 'Include country code'}
+              value={address.phone}
+              onChange={(e) => updateField('phone', e.target.value)}
+              error={fieldErrors.phone}
             />
 
-            <Input
-              label="Apartment, Suite, Studio (Optional)"
-              placeholder="Suite 410"
-              value={address.addressLine2 ?? ''}
-              onChange={(e) => updateField('addressLine2', e.target.value)}
-            />
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Input
-                label="City"
-                required
-                value={address.city}
-                onChange={(e) => updateField('city', e.target.value)}
-                error={fieldErrors.city}
-              />
-              <Input
-                label="State / Province"
-                required
-                value={address.state}
-                onChange={(e) => updateField('state', e.target.value)}
-                error={fieldErrors.state}
-              />
-              <Input
-                label="Postal Code"
-                required
-                value={address.postalCode}
-                onChange={(e) => updateField('postalCode', e.target.value)}
-                error={fieldErrors.postalCode}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Select
-                label="Country / Region"
-                required
-                options={COUNTRIES}
-                value={address.country}
-                onChange={(e) => updateField('country', e.target.value)}
-              />
-              <Input
-                label="Phone for Courier"
-                type="tel"
-                required
-                placeholder="+1 (415) 555-0192"
-                value={address.phone}
-                onChange={(e) => updateField('phone', e.target.value)}
-                error={fieldErrors.phone}
-              />
-            </div>
+            {user && (
+              <label className="flex items-center gap-2.5 text-xs text-[#b5b2a8] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveAddress}
+                  onChange={(e) => setSaveAddress(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#ff3b1d]"
+                />
+                <span>
+                  {hasSavedAddress
+                    ? 'Update my saved delivery address'
+                    : 'Save this address to my account'}
+                </span>
+              </label>
+            )}
           </section>
 
           {/* 3. Shipping Method */}
@@ -604,7 +597,7 @@ export function CheckoutPage() {
             </h2>
 
             <div className="space-y-2.5">
-              {SHIPPING_METHODS.map((method) => {
+              {availableMethods.map((method) => {
                 const selected = shippingMethodId === method.id;
                 const isFree =
                   method.freeOverAmount &&
@@ -646,6 +639,12 @@ export function CheckoutPage() {
                 );
               })}
             </div>
+            {!domestic && (
+              <p className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] px-4 py-3 text-xs text-[#b5b2a8]">
+                International orders ship VAT-free. Import duties and taxes in{' '}
+                {address.country} are set by local customs and paid by the recipient on delivery.
+              </p>
+            )}
           </section>
 
           {/* 4. Payment UI (Backend Gateway Boundary) */}
@@ -656,21 +655,20 @@ export function CheckoutPage() {
               </h2>
               <span className="inline-flex items-center gap-1.5 text-xs text-[#b5b2a8]">
                 <Lock className="h-3.5 w-3.5 text-[#6fcf97]" />
-                <span>Encrypted Gateway Ready</span>
+                <span>Secure payment</span>
               </span>
             </div>
 
-            <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] px-4 py-3 text-xs text-[#b5b2a8]">
-              Payment fields are prepared for backend Stripe / Adyen Elements
-              tokenization. No card charges occur in this frontend preview.
-            </div>
-
-            {/* Method Tabs */}
-            <div className="grid grid-cols-3 gap-2.5">
+            {/* Method Tabs: card works worldwide; bank transfer and USSD are Nigeria-only */}
+            <div className={cn('grid gap-2.5', domestic ? 'grid-cols-3' : 'grid-cols-1')}>
               {[
                 { id: 'card', label: 'Card', icon: CreditCard },
-                { id: 'apple_pay', label: 'Apple Pay', icon: Smartphone },
-                { id: 'klarna', label: 'Klarna', icon: Truck },
+                ...(domestic
+                  ? [
+                      { id: 'bank_transfer', label: 'Bank Transfer', icon: Building2 },
+                      { id: 'ussd', label: 'USSD', icon: Smartphone },
+                    ]
+                  : []),
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = paymentMethod === tab.id;
@@ -678,9 +676,8 @@ export function CheckoutPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() =>
-                      setPaymentMethod(tab.id as PaymentMethodType)
-                    }
+                    onClick={() => setPaymentMethod(tab.id as PaymentMethodType)}
+                    aria-pressed={active}
                     className={cn(
                       'flex h-12 items-center justify-center gap-2 rounded-xl border text-xs font-medium transition-all cursor-pointer',
                       active
@@ -695,53 +692,17 @@ export function CheckoutPage() {
               })}
             </div>
 
-            {paymentMethod === 'card' ? (
-              <div className="space-y-4 pt-1">
-                <Input
-                  label="Cardholder Name"
-                  placeholder="Clara Vance"
-                  value={cardHolder}
-                  onChange={(e) => setCardHolder(e.target.value)}
-                  error={fieldErrors.cardHolder}
-                />
-                <Input
-                  label="Card Number"
-                  placeholder="4242 •••• •••• 4242"
-                  inputMode="numeric"
-                  maxLength={19}
-                  value={cardNumberPreview}
-                  onChange={(e) => setCardNumberPreview(e.target.value)}
-                  error={fieldErrors.cardNumber}
-                />
-                <div className="grid grid-cols-2 gap-4">
-                  <Input
-                    label="Expiration"
-                    placeholder="MM/YY"
-                    maxLength={5}
-                    value={cardExpiry}
-                    onChange={(e) => setCardExpiry(e.target.value)}
-                    error={fieldErrors.cardExpiry}
-                  />
-                  <Input
-                    label="Security Code"
-                    placeholder="CVC"
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={cardCvc}
-                    onChange={(e) => setCardCvc(e.target.value)}
-                    error={fieldErrors.cardCvc}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-[rgba(243,241,234,0.22)] bg-[#17171b] p-5 text-center text-xs text-[#b5b2a8]">
-                Upon submission, the backend will initialize a{' '}
-                <strong className="text-[#f3f1ea]">
-                  {paymentMethod === 'apple_pay' ? 'Apple Pay' : 'Klarna'}
-                </strong>{' '}
-                authorization session.
-              </div>
-            )}
+            <div className="rounded-xl border border-[rgba(243,241,234,0.1)] bg-[#17171b] p-4 text-xs leading-relaxed text-[#b5b2a8]">
+              {paymentMethod === 'card' &&
+                'After you place the order, a secure payment window opens for your card details. Visa, Mastercard and Verve are accepted. KOVA never sees or stores your card number.'}
+              {paymentMethod === 'bank_transfer' &&
+                'After you place the order, you get a one-time account number to transfer the exact total to. Your order confirms as soon as the transfer arrives.'}
+              {paymentMethod === 'ussd' &&
+                'After you place the order, you get a USSD code to dial from the phone linked to your bank account.'}
+              <span className="mt-2 block text-[#807f78]">
+                Payments go live once the payment provider is connected. No money is taken in this preview.
+              </span>
+            </div>
 
             <label className="flex items-center gap-2.5 text-xs text-[#b5b2a8] cursor-pointer">
               <input

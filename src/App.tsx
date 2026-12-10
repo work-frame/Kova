@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '@/context/ToastContext';
 import { AuthProvider } from '@/context/AuthContext';
 import { WishlistProvider } from '@/context/WishlistContext';
@@ -36,7 +36,8 @@ export function App() {
                   <Route path="/shop" element={<ShopPage />} />
                   <Route path="/shop/:category" element={<ShopPage />} />
                   <Route path="/product/:slug" element={<ProductDetailPage />} />
-                  <Route path="/cart" element={<CartPage />} />
+                  <Route path="/bag" element={<CartPage />} />
+                  <Route path="/cart" element={<Navigate to="/bag" replace />} />
                   <Route path="/checkout" element={<CheckoutPage />} />
 
                   <Route path="/login" element={<LoginPage />} />

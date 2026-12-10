@@ -10,7 +10,7 @@ export interface UserProfile {
     orderUpdatesEmail: boolean;
     orderUpdatesSms: boolean;
     editorialNewsletter: boolean;
-    preferredCurrency: 'USD' | 'EUR' | 'GBP';
+    preferredCurrency: 'NGN';
   };
 }
 

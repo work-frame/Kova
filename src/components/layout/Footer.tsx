@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Eyebrow, RevealBlock, SplitLines } from '@/components/editorial';
+import { KovaLockup } from '@/components/brand/Logo';
 
 export function Footer() {
   return (
@@ -40,8 +41,9 @@ export function Footer() {
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
           {/* Signature */}
           <div className="lg:col-span-5">
-            <p className="font-display text-4xl sm:text-5xl uppercase leading-none tracking-[-0.01em] text-[#f3f1ea]">
-              KOVA
+            <p className="text-[#f3f1ea]">
+              <span className="sr-only">KOVA</span>
+              <KovaLockup className="text-[40px] sm:text-[52px]" />
             </p>
             <p className="mt-4 text-[13px] font-medium uppercase tracking-[0.22em] text-[#807f78]">
               Precision objects for daily motion.

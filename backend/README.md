@@ -26,3 +26,31 @@ npm run dev                   # http://localhost:4000/api/v1  · docs: http://lo
 | `db:studio` | Browse the database in the browser |
 
 Email in development goes to Mailpit: http://localhost:8025
+
+## Environment variables
+
+Startup checks every value and refuses unsafe production settings.
+
+| Variable | Purpose | Local value |
+|---|---|---|
+| `DATABASE_URL`, `TEST_DATABASE_URL` | Postgres for development and tests | from `.env.example` |
+| `REDIS_URL` | Rate limits, sign-in cooldowns, refresh grace window | `redis://localhost:6379` |
+| `CORS_ORIGIN` | Exact storefront origins, comma-separated | `http://localhost:5173` |
+| `WEB_APP_URL` | Base URL for links in emails | `http://localhost:5173` |
+| `TRUST_PROXY` | Which proxies may report the client IP. Never `true` | `loopback` |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE`, `COOKIE_DOMAIN` | Refresh cookie flags | defaults |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing, 32+ random characters | `openssl rand -hex 32` |
+| `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | Outgoing email (Mailpit locally) | `localhost`, `1025` |
+| `RATE_LIMIT_<NAME>` | Override one limit as `max/windowSeconds`, e.g. `RATE_LIMIT_BROWSE=300/60` | unset |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Development admin account | any |
+
+See [docs/security-architecture.md](../docs/security-architecture.md) for the production rules.
+
+## Modules
+
+| Module | Endpoints |
+|---|---|
+| `auth` | Register, sign in, refresh, sign out, password reset, email verification |
+| `account` | Profile, password change, signed-in devices, address book |
+| `catalogue` | Categories, product list with filters, product detail, related, reviews, home highlights |
+| `health` | Liveness and readiness |

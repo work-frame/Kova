@@ -132,7 +132,11 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 - 2026-12-10: **Found where the frontend stopped:** the dark editorial redesign covered the home page, layout and shared components, but 17 pages still used the old light palette (dark text on the dark background).
 - 2026-12-10: Restyled all 17 pages to the dark tokens: shop, product, cart, checkout, 5 auth files, 6 account files, 404. Headings now use Anton uppercase like the home page; small product names use Onest semibold like `ProductCard`. Status colors made readable on dark (success `#6fcf97`, error `#ff6b5b`, warning `#f5a524`).
 - 2026-12-10: Fixed the fixed navbar covering breadcrumbs on every page except home (`pt-20` on `<main>`).
+- 2026-12-10: **Brand logo added** from the supplied K-mark designs. Rebuilt as exact vectors: K mark on a 45° grid (stroke 7/100), wordmark from Outfit Medium outlines. Component `src/components/brand/Logo.tsx` (`KovaMark`, `KovaWordmark`, `KovaLockup`, all `currentColor`). Used in navbar (mark only on phones), footer, sign-in panel and preloader (red mark). Favicon `public/favicon.svg`, `apple-touch-icon.png`, `theme-color`. Source SVGs in `public/brand/`.
+- 2026-12-10: **Mobile hero fixed.** Below 640 px the product photo was absolutely positioned at 82% width and covered the copy, buttons and the red KOVA STUDIO type. On phones it now sits in the page flow under the buttons, fades into the canvas, and the red name overlaps its lower edge. Scroll cue hidden on phones. Desktop composition unchanged.
 - 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
+
+**Verified (session 1, round 2):** hero at 360/390/1440 px, logo in navbar, footer, sign-in, preloader; no page errors.
 
 **Verified:** `tsc --noEmit` clean, `npm run build` clean, all 15 routes rendered in headless Chrome at 1440 px and 390 px with zero page errors, demo login, add to bag, order detail.
 

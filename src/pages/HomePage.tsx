@@ -134,10 +134,10 @@ export function HomePage() {
       {/* 1. CINEMATIC HERO */}
       <section
         id="top"
-        className="relative flex min-h-[100svh] flex-col overflow-hidden"
+        className="relative flex min-h-[100svh] flex-col overflow-hidden pb-10 sm:pb-0"
       >
         {/* Top Row */}
-        <div className="relative z-30 flex flex-col gap-8 px-[var(--gutter)] pt-28 sm:flex-row sm:items-start sm:justify-between sm:pt-32">
+        <div className="relative z-30 flex flex-col gap-8 px-[var(--gutter)] pt-24 sm:flex-row sm:items-start sm:justify-between sm:pt-32">
           <h2 className="font-display text-3xl sm:text-[3.25rem] uppercase leading-[1.05] tracking-[-0.01em] text-[#f3f1ea]">
             {introReady && (
               <SplitLines
@@ -181,8 +181,8 @@ export function HomePage() {
           </div>
         </div>
 
-        {/* Center Overlapping Visual */}
-        <div className="pointer-events-none absolute bottom-0 left-1/2 z-20 h-[62vh] w-[82vw] -translate-x-1/2 sm:h-[74vh] sm:w-[46vw] lg:w-[34vw]">
+        {/* Center Overlapping Visual: in flow on phones, composited behind copy from sm up */}
+        <div className="relative z-20 mx-[var(--gutter)] mt-10 aspect-[4/5] sm:pointer-events-none sm:absolute sm:bottom-0 sm:left-1/2 sm:mx-0 sm:mt-0 sm:aspect-auto sm:h-[74vh] sm:w-[46vw] sm:-translate-x-1/2 lg:w-[34vw]">
           <Link
             to="/product/monolith-commuter-pack"
             aria-label="Monolith Commuter Pack"
@@ -198,12 +198,17 @@ export function HomePage() {
               imgClassName="object-cover object-center"
             />
           </Link>
+          {/* Phones: melt the photo into the canvas under the red name */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-b from-transparent via-[#08080a]/55 to-[#08080a] sm:hidden"
+          />
         </div>
 
         {/* Bottom Melt Gradient */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-[28vh]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 hidden h-[28vh] sm:block"
           style={{
             background: 'linear-gradient(to bottom, transparent, #08080a)',
           }}
@@ -212,7 +217,7 @@ export function HomePage() {
         {/* Giant Stacked Display Brand Behind Visual */}
         <h1
           aria-label="KOVA Studio"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex translate-y-[5%] flex-col items-center font-display text-[clamp(6.5rem,23vw,26rem)] uppercase leading-[0.78] tracking-[-0.01em] text-[#ff3b1d]"
+          className="pointer-events-none relative z-30 -mt-[0.62em] flex flex-col items-center font-display text-[28vw] uppercase leading-[0.8] tracking-[-0.01em] text-[#ff3b1d] sm:absolute sm:inset-x-0 sm:bottom-0 sm:z-10 sm:mt-0 sm:translate-y-[5%] sm:text-[clamp(6.5rem,23vw,26rem)] sm:leading-[0.78]"
         >
           <span className="block whitespace-nowrap">
             {introReady && (
@@ -231,7 +236,7 @@ export function HomePage() {
           type="button"
           onClick={() => scrollToElement?.('#ethos')}
           className={cn(
-            'absolute bottom-8 left-[var(--gutter)] z-30 flex items-center gap-3 text-[13px] font-medium uppercase tracking-[0.22em] text-[#807f78] hover:text-[#f3f1ea] transition-all duration-500 cursor-pointer',
+            'absolute bottom-8 left-[var(--gutter)] z-30 hidden sm:flex items-center gap-3 text-[13px] font-medium uppercase tracking-[0.22em] text-[#807f78] hover:text-[#f3f1ea] transition-all duration-500 cursor-pointer',
             introReady ? 'opacity-100' : 'opacity-0'
           )}
           style={{ transitionDelay: '750ms' }}

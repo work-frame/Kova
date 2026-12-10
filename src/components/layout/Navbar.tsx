@@ -5,6 +5,7 @@ import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/utils/cn';
+import { KovaLockup } from '@/components/brand/Logo';
 import { MobileNav } from './MobileNav';
 import { SearchOverlay } from './SearchOverlay';
 
@@ -62,12 +63,10 @@ export function Navbar() {
               className="group flex items-center gap-3 text-[#f3f1ea]"
               aria-label="KOVA Home"
             >
-              <span className="grid h-10 w-10 place-items-center rounded-full border border-[rgba(243,241,234,0.22)] font-sans text-xs font-semibold tracking-[-0.01em] transition-colors duration-300 group-hover:border-[#ff3b1d] group-hover:text-[#ff3b1d]">
-                KV
-              </span>
-              <span className="hidden sm:inline text-[13px] font-medium uppercase tracking-[0.22em] text-[#807f78] transition-colors duration-300 group-hover:text-[#f3f1ea]">
-                KOVA
-              </span>
+              <KovaLockup
+                compact
+                className="text-[18px] transition-colors duration-300 group-hover:text-[#ff3b1d]"
+              />
             </Link>
 
             {/* Desktop Nav */}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { cn } from '@/utils/cn';
+import { KovaLockup } from '@/components/brand/Logo';
 
 const PRELOADER_SESSION_KEY = 'kova_preloader_shown';
 
@@ -94,8 +95,9 @@ export function Preloader({
           fadingLabels ? 'opacity-0' : 'opacity-100'
         )}
       >
-        <p className="font-display text-3xl sm:text-4xl uppercase leading-none tracking-[-0.01em] text-[#f3f1ea]">
-          KOVA
+        <p className="text-[#f3f1ea]">
+          <span className="sr-only">KOVA</span>
+          <KovaLockup className="text-[28px] sm:text-[34px]" markClassName="text-[#ff3b1d]" />
         </p>
         <p className="mt-1.5 font-mono text-[11px] uppercase tracking-[0.22em] text-[#807f78]">
           Series 04 · Daily Motion

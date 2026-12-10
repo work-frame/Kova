@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { KovaLockup } from '@/components/brand/Logo';
 
 export interface AuthLayoutProps {
   title: string;
@@ -21,10 +22,10 @@ export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
         <div className="relative z-10">
           <Link
             to="/"
-            className="inline-flex items-center gap-2 font-display uppercase text-lg tracking-[0.04em]"
+            aria-label="KOVA Home"
+            className="inline-flex text-[22px] text-[#f3f1ea] transition-colors duration-300 hover:text-[#ff3b1d]"
           >
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#ff3b1d]" />
-            <span>KOVA</span>
+            <KovaLockup />
           </Link>
         </div>
 

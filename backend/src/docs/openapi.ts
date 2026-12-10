@@ -5,7 +5,7 @@ export const openApiDocument = {
   openapi: '3.1.0',
   info: {
     title: 'KOVA Marketplace API',
-    version: '0.2.0',
+    version: '0.3.0',
     description: 'Buyers, sellers and admin for the KOVA marketplace. Amounts are in naira (NGN).',
   },
   servers: [{ url: '/api/v1' }],
@@ -73,6 +73,27 @@ export const openApiDocument = {
     },
     '/account/addresses/{id}/default': {
       post: { tags: ['Account'], summary: 'Make an address the default', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/categories': {
+      get: { tags: ['Catalogue'], summary: 'Categories with visible product counts', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/products': {
+      get: { tags: ['Catalogue'], summary: 'Product list: category, search, minPrice, maxPrice (naira), colors, inStockOnly, minRating, sort, page, pageSize (max 48)', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/products/filters': {
+      get: { tags: ['Catalogue'], summary: 'Filter options: colours on sale with counts, price range', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/products/{slug}': {
+      get: { tags: ['Catalogue'], summary: 'Product detail (404 PRODUCT_NOT_FOUND if not public)', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/products/{slug}/related': {
+      get: { tags: ['Catalogue'], summary: 'Related products, same category first (limit max 12)', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/products/{slug}/reviews': {
+      get: { tags: ['Catalogue'], summary: 'Visible reviews, paginated (sort: newest, helpful, rating-desc, rating-asc)', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/home': {
+      get: { tags: ['Catalogue'], summary: 'Home highlights: featured, trending, best sellers', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
     },
   },
   components: {

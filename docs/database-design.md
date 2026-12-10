@@ -68,4 +68,9 @@ erDiagram
 per user). Seller payout and admin MFA tables arrive in their phases.
 
 Migrations: `0000_init` (catalogue, shopping, orders), `0001_security_sessions` (sessions, audit, idempotency,
-coupon redemptions, payments, webhook events).
+coupon redemptions, payments, webhook events), `0002_catalogue` (product model code `products.sku`, category
+`eyebrow`, admin merchandising flags `is_trending` / `is_best_seller`, index on `products.created_at`).
+
+**Catalogue visibility rule** (enforced in one place, `catalogue.service.ts`): a product is public only when its
+status is ACTIVE, its seller is APPROVED and it has at least one active variant. Public stock is capped at 10 so
+exact inventory is not exposed.

@@ -15,6 +15,13 @@
       "when": 1796942821855,
       "tag": "0001_security_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796943792661,
+      "tag": "0002_catalogue",
+      "breakpoints": true
     }
   ]
 }

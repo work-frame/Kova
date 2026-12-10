@@ -1,0 +1,203 @@
+import { Order, SavedAddress, UserProfile } from '@/types';
+
+/**
+ * TEMPORARY MOCK DATA
+ * Replace with backend endpoints in src/services/accountService.ts & authService.ts.
+ */
+export const MOCK_USER: UserProfile = {
+  id: 'usr-01',
+  firstName: 'Clara',
+  lastName: 'Vance',
+  email: 'clara.vance@studio-forma.io',
+  phone: '+1 (415) 890-4412',
+  avatarInitials: 'CV',
+  memberSince: '2024-04-12T00:00:00Z',
+  preferences: {
+    orderUpdatesEmail: true,
+    orderUpdatesSms: false,
+    editorialNewsletter: true,
+    preferredCurrency: 'USD',
+  },
+};
+
+export const MOCK_ADDRESSES: SavedAddress[] = [
+  {
+    id: 'addr-1',
+    label: 'Design Studio',
+    isDefault: true,
+    firstName: 'Clara',
+    lastName: 'Vance',
+    addressLine1: '548 Market Street, Suite 410',
+    city: 'San Francisco',
+    state: 'CA',
+    postalCode: '94104',
+    country: 'United States',
+    phone: '+1 (415) 890-4412',
+  },
+  {
+    id: 'addr-2',
+    label: 'Residence',
+    isDefault: false,
+    firstName: 'Clara',
+    lastName: 'Vance',
+    addressLine1: '1842 Steiner Street, Apt 3B',
+    city: 'San Francisco',
+    state: 'CA',
+    postalCode: '94115',
+    country: 'United States',
+    phone: '+1 (415) 890-4412',
+  },
+];
+
+export const MOCK_ORDERS: Order[] = [
+  {
+    id: 'ord-9482',
+    orderNumber: 'KV-2026-9482',
+    createdAt: '2026-11-18T14:22:00Z',
+    status: 'shipped',
+    items: [
+      {
+        productId: 'prod-monolith-pack',
+        slug: 'monolith-commuter-pack',
+        name: 'Monolith Commuter Pack',
+        image: '/images/backpack-obsidian.jpg',
+        sku: 'KV-CR-01-OBS-26',
+        colorName: 'Obsidian Matte',
+        sizeLabel: '26L Standard',
+        quantity: 1,
+        unitPrice: 265,
+        totalPrice: 265,
+      },
+      {
+        productId: 'prod-leather-folio',
+        slug: 'bridle-snap-card-folio',
+        name: 'Bridle Snap Card Folio',
+        image: '/images/leather-wallet.jpg',
+        sku: 'KV-TR-02-COG-P',
+        colorName: 'Saddle Cognac',
+        sizeLabel: 'Card Folio Only',
+        quantity: 1,
+        unitPrice: 110,
+        totalPrice: 110,
+      },
+    ],
+    shippingAddress: {
+      firstName: 'Clara',
+      lastName: 'Vance',
+      email: 'clara.vance@studio-forma.io',
+      phone: '+1 (415) 890-4412',
+      addressLine1: '548 Market Street, Suite 410',
+      city: 'San Francisco',
+      state: 'CA',
+      postalCode: '94104',
+      country: 'United States',
+    },
+    shippingMethod: {
+      id: 'express',
+      name: 'DHL Express Air',
+      trackingNumber: 'DHL-8829104821',
+      estimatedDelivery: 'Nov 22, 2026',
+    },
+    paymentSummary: {
+      methodLabel: 'Card ending in 4242',
+      status: 'authorized',
+    },
+    subtotal: 375,
+    discountAmount: 0,
+    shippingCost: 0,
+    taxAmount: 31.88,
+    total: 406.88,
+    timeline: [
+      {
+        status: 'Order Confirmed',
+        description: 'Order received and verified by KOVA Fulfillment.',
+        timestamp: 'Nov 18, 2026 · 14:22',
+        completed: true,
+      },
+      {
+        status: 'Quality Inspection & Packed',
+        description: 'Hardware check completed; sealed in recycled kraft box.',
+        timestamp: 'Nov 19, 2026 · 09:10',
+        completed: true,
+      },
+      {
+        status: 'In Transit',
+        description: 'Departed Copenhagen Hub via DHL Express Air.',
+        timestamp: 'Nov 19, 2026 · 21:45',
+        completed: true,
+      },
+      {
+        status: 'Delivered',
+        description: 'Estimated arrival at San Francisco, CA.',
+        timestamp: 'Expected Nov 22, 2026',
+        completed: false,
+      },
+    ],
+  },
+  {
+    id: 'ord-8719',
+    orderNumber: 'KV-2026-8719',
+    createdAt: '2026-09-04T11:05:00Z',
+    status: 'delivered',
+    items: [
+      {
+        productId: 'prod-atelier-lamp',
+        slug: 'atelier-task-lamp',
+        name: 'Atelier Task Lamp',
+        image: '/images/desk-lamp.jpg',
+        sku: 'KV-DK-01-OBS-D',
+        colorName: 'Anodized Obsidian',
+        sizeLabel: 'Desk Edition',
+        quantity: 1,
+        unitPrice: 340,
+        totalPrice: 340,
+      },
+    ],
+    shippingAddress: {
+      firstName: 'Clara',
+      lastName: 'Vance',
+      email: 'clara.vance@studio-forma.io',
+      phone: '+1 (415) 890-4412',
+      addressLine1: '548 Market Street, Suite 410',
+      city: 'San Francisco',
+      state: 'CA',
+      postalCode: '94104',
+      country: 'United States',
+    },
+    shippingMethod: {
+      id: 'standard',
+      name: 'Insured Ground Courier',
+      trackingNumber: 'UPS-1Z999AA10192',
+      estimatedDelivery: 'Sep 09, 2026',
+    },
+    paymentSummary: {
+      methodLabel: 'Apple Pay',
+      status: 'authorized',
+    },
+    subtotal: 340,
+    discountAmount: 34,
+    shippingCost: 0,
+    taxAmount: 26.01,
+    total: 332.01,
+    timeline: [
+      {
+        status: 'Order Confirmed',
+        description: 'Order received and verified.',
+        timestamp: 'Sep 04, 2026 · 11:05',
+        completed: true,
+      },
+      {
+        status: 'Dispatched',
+        description: 'Picked up by carrier.',
+        timestamp: 'Sep 05, 2026 · 15:30',
+        completed: true,
+      },
+      {
+        status: 'Delivered',
+        description: 'Signed by reception at 548 Market Street.',
+        timestamp: 'Sep 09, 2026 · 13:18',
+        completed: true,
+      },
+    ],
+  },
+];

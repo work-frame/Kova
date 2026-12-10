@@ -4,7 +4,9 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-10 (Session 1)
-Current phase: **Phase 0: Finish the frontend (visual restyle done, awaiting your review in the browser)**
+Current phase: **Phase 3: Backend foundation done. Next: auth + accounts module.**
+
+Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
 Repo: https://github.com/work-frame/Kova (public). Local path: `~/Documents/Kova` on the Arch Linux machine.
 
@@ -26,17 +28,17 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Layer | Choice | Status |
 |---|---|---|
 | Frontend | React 19 + TypeScript 5.7 + Vite 6 + Tailwind v4 + React Router 7 + Lenis (Antigravity) | Exists, audited |
-| Runtime | Node.js (LTS) + TypeScript | Planned |
-| HTTP | Express.js | Planned |
-| Database | PostgreSQL | Planned |
-| ORM | Prisma | To confirm after audit |
-| Validation | Zod | Planned |
+| Runtime | Node.js 22 + TypeScript 5.9 | In use |
+| HTTP | Express 5 + helmet, cors, pino logging | In use |
+| Database | PostgreSQL 16 (21 tables, SQL migrations in backend/drizzle) | In use |
+| ORM | Drizzle ORM 0.45 + drizzle-kit 0.31 (Prisma dropped, see ADR 0001) | In use |
+| Validation | Zod 4 (env + requests) | In use |
 | Auth | JWT access token + rotating refresh token (httpOnly cookie) | Proposed, needs approval |
 | Password hashing | Argon2id | Proposed |
 | Cache / rate limit | Redis (only for rate limiting and login throttling at first) | Proposed |
-| Local dev | Docker + Docker Compose | Planned |
-| API docs | Swagger / OpenAPI | Planned |
-| Tests | Vitest + Supertest, test Postgres in Docker | Proposed |
+| Local dev | docker-compose.yml: Postgres 16, Redis 7, Mailpit | In use |
+| API docs | OpenAPI 3.1 at /api/docs | In use |
+| Tests | Vitest 3 + Supertest against kova_test database | In use (20 passing) |
 | Payments | Provider abstraction; Paystack or Flutterwave | Needs approval |
 
 ## 3. Existing frontend architecture
@@ -52,36 +54,25 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 - **Admin UI:** none exists.
 - **Market:** Nigeria. NGN prices, 7.5% VAT, Nigerian states, worldwide country list.
 
-## 4. Backend architecture (proposed, pending audit)
+## 4. Backend architecture
 
-Modular monolith, feature-based folders. Each module holds `routes`, `controller`, `service`, `repository`, `schemas` (Zod).
+`backend/` beside the frontend (decided 2026-12-10). Modular monolith:
 
 ```text
 backend/src/
-  config/        env loading + validation
-  modules/       auth, users, products, categories, cart,
-                 wishlist, orders, payments, reviews, admin
-  middleware/    auth, rbac, rate-limit, error handler, request id
-  shared/        errors, logger, pagination, money helpers
-  app.ts
-  server.ts
+  config/      env.ts (validated at startup), store.ts (VAT, reservation time)
+  db/          schema.ts, client.ts, migrate.ts, seed.ts, reset.ts, errors.ts
+  middleware/  errorHandler (one ApiError shape: code, message, status, fieldErrors)
+  modules/     health (done); auth, account, catalog, cart, wishlist, checkout, orders, seller, admin (next)
+  shared/      logger, errors, money (kobo), http (Zod validate), redis
+  docs/        openapi.ts
 ```
 
-Rules: controllers stay thin, business logic lives in services, all money stored as integer minor units (kobo/cents), all totals computed server-side.
+Rules: totals, prices, stock and VAT are computed only on the server. Money in kobo. Checkout runs in one transaction with stock reservation (30 min) and an idempotency key.
 
-## 5. Database design (draft, will be justified after audit)
+## 5. Database design
 
-Core tables: `users`, `addresses`, `refresh_tokens`, `password_reset_tokens`, `email_verification_tokens`, `categories`, `products`, `product_variants`, `product_images`, `carts`, `cart_items`, `wishlist_items`, `orders`, `order_items`, `payments`, `payment_events` (webhook idempotency), `coupons`, `reviews`.
-
-Early decisions to confirm:
-
-- **Roles:** an enum column on `users` (`CUSTOMER`, `ADMIN`) instead of a separate roles table. Two roles do not justify a join.
-- **Inventory:** stock lives on `product_variants` (every product has at least one variant). A separate inventory table only if multi-warehouse is needed.
-- **Wishlist:** `wishlist_items(user_id, product_id)` with a unique pair. A parent `wishlists` table adds nothing for one list per user.
-- **Order items:** snapshot name, SKU, unit price and variant attributes at purchase time.
-- **Reviews / rating filter:** only if the frontend shows ratings.
-
-ER diagram: to be produced in `docs/database-design.md` after the audit.
+Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 tables. Constraints in Postgres: stock >= 0, price > 0, order total adds up, line total = price x qty, one default address, rating 1-5, unique SKU, NULLS NOT DISTINCT variant combos.
 
 ## 6. API modules (planned)
 
@@ -114,11 +105,11 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 
 ## 8. Development phases
 
-0. Finish the frontend: find where it stopped, fix type/build errors, restyle unfinished pages, push to GitHub, **current (restyle done, needs your review)**
-1. Repository audit (backend-facing)
-2. Architecture and database design (needs your approval)
-3. Backend foundation
-4. Core backend modules
+0. Finish the frontend, **done** (pending real product photos)
+1. Repository audit, **done**
+2. Architecture and database design, **done, approved**
+3. Backend foundation, **done**
+4. Core backend modules: auth + accounts **next**, then catalogue, bag, wishlist, checkout/orders, seller portal API
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -142,7 +133,12 @@ ER diagram: to be produced in `docs/database-design.md` after the audit.
 - 2026-12-10: **Colour swatches.** Swatch taps now change the photo on cards and the product page, and the card shows the colour name. Colourway photos made by recolouring only the product in existing photos: Monolith (Deep Slate, Limestone), Kinto (Obsidian), Merino (Obsidian, Raw Oat), Radius (Obsidian). Others still need real photos per colour (see Known gaps).
 - 2026-12-10: **Product photos cleaned up.** Galleries now show only photos of that product (they had been sharing other products' and editorial shots). Atelier's Matte Graphite no longer points at the Radius lamp photo. Solstice Overcoat, Datum Folio and Long-Haul Flight Kit had no real photo (street scene, laptop, plane wing); they now show a branded 'Photo coming soon' card until product photos are supplied.
 - 2026-12-10: **Naming:** "Bag" used everywhere; route renamed `/bag` (`/cart` redirects).
+- 2026-12-10: **Backend plan approved:** marketplace model, accounts required to buy, seller + admin portals, `backend/` folder.
+- 2026-12-10: **Backend foundation built and tested:** Express 5 app, env validation, pino logging with secret redaction, request ids, helmet, CORS (frontend origin + credentials), central error format, health + readiness checks, OpenAPI docs, graceful shutdown, Dockerfile, docker-compose (Postgres, Redis, Mailpit).
+- 2026-12-10: **Database:** Drizzle schema (21 tables), first SQL migration, seed with 13 products / 48 variants under KOVA Studio, admin + demo buyer, delivery rates, coupons. Seed is safe to repeat. ADR 0001 (Drizzle), ADR 0002 (marketplace).
 - 2026-12-10: Pages now load on demand (`React.lazy`, Suspense in `MainLayout`). Main bundle 504 kB to 409 kB; Vite size warning gone.
+
+**Backend verified:** `tsc` clean, build OK, 20 integration tests pass (health, error format, CORS, security headers, 10 database rules, money maths), server boots and reports DB + Redis ready.
 
 **Verified (session 1, round 2):** hero at 360/390/1440 px, logo in navbar, footer, sign-in, preloader; no page errors.
 
@@ -188,4 +184,4 @@ Not started. Hosting target not chosen.
 
 ## Next exact task
 
-Review the restyled frontend locally. Then decide: (a) any remaining frontend changes (currency, payment copy, ESLint), or (b) start Phase 1/2: backend architecture and database proposal for approval.
+Auth + accounts module: register, login, refresh rotation with reuse detection, logout, me, forgot/reset password, email verification (via Mailpit), change password, login rate limiting (Redis), profile + addresses endpoints. Tests for each, including failure cases.

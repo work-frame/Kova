@@ -1,0 +1,19 @@
+ALTER TABLE "cart_items" ALTER COLUMN "price_seen_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "coupon_redemptions" ALTER COLUMN "discount_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "coupons" ALTER COLUMN "value" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "coupons" ALTER COLUMN "min_subtotal_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "order_items" ALTER COLUMN "unit_price_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "order_items" ALTER COLUMN "line_total_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "orders" ALTER COLUMN "subtotal_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "orders" ALTER COLUMN "discount_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "orders" ALTER COLUMN "shipping_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "orders" ALTER COLUMN "vat_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "orders" ALTER COLUMN "total_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "payments" ALTER COLUMN "amount_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "product_variants" ALTER COLUMN "price_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "product_variants" ALTER COLUMN "compare_at_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "products" ALTER COLUMN "min_price_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "seller_orders" ALTER COLUMN "subtotal_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "seller_orders" ALTER COLUMN "commission_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "shipping_rates" ALTER COLUMN "price_kobo" SET DATA TYPE bigint;--> statement-breakpoint
+ALTER TABLE "shipping_rates" ALTER COLUMN "free_over_kobo" SET DATA TYPE bigint;

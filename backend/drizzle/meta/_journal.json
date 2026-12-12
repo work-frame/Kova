@@ -29,6 +29,13 @@
       "when": 1796944706795,
       "tag": "0003_bag",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797111104107,
+      "tag": "0004_money_bigint",
+      "breakpoints": true
     }
   ]
 }

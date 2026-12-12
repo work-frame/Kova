@@ -5,6 +5,7 @@
  */
 import { relations, sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   index,
@@ -256,7 +257,7 @@ export const products = pgTable(
     reviewCount: integer('review_count').notNull().default(0),
     salesCount: integer('sales_count').notNull().default(0),
     /** Lowest active variant price, kept in sync for fast filtering and sorting */
-    minPriceKobo: integer('min_price_kobo').notNull().default(0),
+    minPriceKobo: bigint('min_price_kobo', { mode: 'number' }).notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -303,8 +304,8 @@ export const productVariants = pgTable(
     colorId: uuid('color_id').references(() => productColors.id, { onDelete: 'set null' }),
     sizeId: uuid('size_id').references(() => productSizes.id, { onDelete: 'set null' }),
     sku: text('sku').notNull().unique(),
-    priceKobo: integer('price_kobo').notNull(),
-    compareAtKobo: integer('compare_at_kobo'),
+    priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
+    compareAtKobo: bigint('compare_at_kobo', { mode: 'number' }),
     /** Units available to sell. Checkout decrements it inside a transaction. */
     stock: integer('stock').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),
@@ -379,7 +380,7 @@ export const cartItems = pgTable(
      * Unit price the customer last accepted. Written ONLY when the line is created and when the customer
      * acknowledges a change. Reads and quantity edits never touch it, so a change can't disappear unseen.
      */
-    priceSeenKobo: integer('price_seen_kobo'),
+    priceSeenKobo: bigint('price_seen_kobo', { mode: 'number' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -407,8 +408,8 @@ export const coupons = pgTable('coupons', {
   description: text('description').notNull(),
   type: couponTypeEnum('type').notNull(),
   /** PERCENT: whole percent (10 = 10%). FIXED: kobo. */
-  value: integer('value').notNull(),
-  minSubtotalKobo: integer('min_subtotal_kobo'),
+  value: bigint('value', { mode: 'number' }).notNull(),
+  minSubtotalKobo: bigint('min_subtotal_kobo', { mode: 'number' }),
   maxUses: integer('max_uses'),
   /** Per-customer limit (null = unlimited) */
   maxUsesPerUser: integer('max_uses_per_user').default(1),
@@ -438,7 +439,7 @@ export const couponRedemptions = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     orderId: uuid('order_id').notNull().unique(),
     status: couponRedemptionStatusEnum('status').notNull().default('RESERVED'),
-    discountKobo: integer('discount_kobo').notNull(),
+    discountKobo: bigint('discount_kobo', { mode: 'number' }).notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -453,8 +454,8 @@ export const shippingRates = pgTable('shipping_rates', {
   carrierLabel: text('carrier_label').notNull(),
   etaLabel: text('eta_label').notNull(),
   zone: shippingZoneEnum('zone').notNull(),
-  priceKobo: integer('price_kobo').notNull(),
-  freeOverKobo: integer('free_over_kobo'),
+  priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
+  freeOverKobo: bigint('free_over_kobo', { mode: 'number' }),
   isActive: boolean('is_active').notNull().default(true),
   sortOrder: integer('sort_order').notNull().default(0),
 });
@@ -488,11 +489,11 @@ export const orders = pgTable(
     shippingRateName: text('shipping_rate_name').notNull(),
     couponCode: text('coupon_code'),
     vatRateBps: integer('vat_rate_bps').notNull(),
-    subtotalKobo: integer('subtotal_kobo').notNull(),
-    discountKobo: integer('discount_kobo').notNull().default(0),
-    shippingKobo: integer('shipping_kobo').notNull(),
-    vatKobo: integer('vat_kobo').notNull(),
-    totalKobo: integer('total_kobo').notNull(),
+    subtotalKobo: bigint('subtotal_kobo', { mode: 'number' }).notNull(),
+    discountKobo: bigint('discount_kobo', { mode: 'number' }).notNull().default(0),
+    shippingKobo: bigint('shipping_kobo', { mode: 'number' }).notNull(),
+    vatKobo: bigint('vat_kobo', { mode: 'number' }).notNull(),
+    totalKobo: bigint('total_kobo', { mode: 'number' }).notNull(),
     /** Stock is held until this time; unpaid orders after it are cancelled and stock released */
     reservedUntil: timestamp('reserved_until', { withTimezone: true }).notNull(),
     paidAt: timestamp('paid_at', { withTimezone: true }),
@@ -519,8 +520,8 @@ export const sellerOrders = pgTable(
     orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
     sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
     status: sellerOrderStatusEnum('status').notNull().default('AWAITING_PAYMENT'),
-    subtotalKobo: integer('subtotal_kobo').notNull(),
-    commissionKobo: integer('commission_kobo').notNull(),
+    subtotalKobo: bigint('subtotal_kobo', { mode: 'number' }).notNull(),
+    commissionKobo: bigint('commission_kobo', { mode: 'number' }).notNull(),
     trackingNumber: text('tracking_number'),
     shippedAt: timestamp('shipped_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
@@ -547,9 +548,9 @@ export const orderItems = pgTable(
     colorName: text('color_name'),
     sizeLabel: text('size_label'),
     imageUrl: text('image_url'),
-    unitPriceKobo: integer('unit_price_kobo').notNull(),
+    unitPriceKobo: bigint('unit_price_kobo', { mode: 'number' }).notNull(),
     quantity: integer('quantity').notNull(),
-    lineTotalKobo: integer('line_total_kobo').notNull(),
+    lineTotalKobo: bigint('line_total_kobo', { mode: 'number' }).notNull(),
   },
   (t) => [
     index('order_items_order_idx').on(t.orderId),
@@ -580,7 +581,7 @@ export const payments = pgTable(
     orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'restrict' }),
     provider: text('provider').notNull(),
     reference: text('reference').notNull(),
-    amountKobo: integer('amount_kobo').notNull(),
+    amountKobo: bigint('amount_kobo', { mode: 'number' }).notNull(),
     currency: text('currency').notNull().default('NGN'),
     status: paymentStatusEnum('status').notNull().default('INITIALIZED'),
     providerPayload: jsonb('provider_payload'),

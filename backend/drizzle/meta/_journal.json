@@ -36,6 +36,13 @@
       "when": 1797111104107,
       "tag": "0004_money_bigint",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797111749724,
+      "tag": "0005_checkout",
+      "breakpoints": true
     }
   ]
 }

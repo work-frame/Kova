@@ -5,6 +5,7 @@
  */
 import { relations, sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -42,6 +43,8 @@ export const productStatusEnum = pgEnum('product_status', ['DRAFT', 'PENDING_REV
 export const couponTypeEnum = pgEnum('coupon_type', ['PERCENT', 'FIXED']);
 /** Who pays for a discount. Recorded now; payout maths is built in the payments phase. */
 export const couponFundingEnum = pgEnum('coupon_funding', ['PLATFORM', 'SELLER', 'SHARED']);
+export const stockReservationStatusEnum = pgEnum('stock_reservation_status', ['ACTIVE', 'CONSUMED', 'RELEASED']);
+export const outboxStatusEnum = pgEnum('outbox_status', ['PENDING', 'SENDING', 'SENT', 'FAILED']);
 export const shippingZoneEnum = pgEnum('shipping_zone', ['DOMESTIC', 'INTERNATIONAL']);
 export const orderStatusEnum = pgEnum('order_status', [
   'PENDING_PAYMENT', 'PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED',
@@ -145,10 +148,16 @@ export const idempotencyKeys = pgTable(
     requestHash: text('request_hash').notNull(),
     responseStatus: integer('response_status'),
     responseBody: jsonb('response_body'),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    /** Null for checkout keys: they are kept permanently (docs/checkout-and-orders.md section 6) */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** The order a checkout key created; a retry with the same key returns this order */
+    orderId: uuid('order_id').references((): AnyPgColumn => orders.id, { onDelete: 'restrict' }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('idempotency_keys_user_scope_key_idx').on(t.userId, t.scope, t.key)],
+  (t) => [
+    uniqueIndex('idempotency_keys_user_scope_key_idx').on(t.userId, t.scope, t.key),
+    check('idempotency_keys_checkout_permanent', sql`${t.scope} <> 'checkout' OR ${t.expiresAt} IS NULL`),
+  ],
 );
 
 export const addresses = pgTable(
@@ -318,6 +327,8 @@ export const productVariants = pgTable(
     unique('product_variants_combo_uq').on(t.productId, t.colorId, t.sizeId).nullsNotDistinct(),
     check('product_variants_stock_nonneg', sql`${t.stock} >= 0`),
     check('product_variants_price_pos', sql`${t.priceKobo} > 0`),
+    // Backstop for the configurable MAX_UNIT_PRICE_KOBO setting (₦1 billion per unit)
+    check('product_variants_price_ceiling', sql`${t.priceKobo} <= 100000000000`),
   ],
 );
 
@@ -437,9 +448,11 @@ export const couponRedemptions = pgTable(
     id: id(),
     couponId: uuid('coupon_id').notNull().references(() => coupons.id, { onDelete: 'restrict' }),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-    orderId: uuid('order_id').notNull().unique(),
+    orderId: uuid('order_id').notNull().unique().references((): AnyPgColumn => orders.id, { onDelete: 'restrict' }),
     status: couponRedemptionStatusEnum('status').notNull().default('RESERVED'),
     discountKobo: bigint('discount_kobo', { mode: 'number' }).notNull(),
+    /** A RESERVED use stops counting at this time (the order's hold expiry), even before cleanup runs */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -456,6 +469,8 @@ export const shippingRates = pgTable('shipping_rates', {
   zone: shippingZoneEnum('zone').notNull(),
   priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
   freeOverKobo: bigint('free_over_kobo', { mode: 'number' }),
+  /** Null = everywhere in the zone. Same-day Lagos = {'Lagos'} */
+  allowedStates: text('allowed_states').array(),
   isActive: boolean('is_active').notNull().default(true),
   sortOrder: integer('sort_order').notNull().default(0),
 });
@@ -494,6 +509,12 @@ export const orders = pgTable(
     shippingKobo: bigint('shipping_kobo', { mode: 'number' }).notNull(),
     vatKobo: bigint('vat_kobo', { mode: 'number' }).notNull(),
     totalKobo: bigint('total_kobo', { mode: 'number' }).notNull(),
+    /** Snapshots so later setting or coupon edits can't rewrite this order's history */
+    vatOnDelivery: boolean('vat_on_delivery').notNull().default(false),
+    couponFundedBy: couponFundingEnum('coupon_funded_by'),
+    couponPlatformShareBps: integer('coupon_platform_share_bps'),
+    /** customer | payment_timeout | admin */
+    cancelReason: text('cancel_reason'),
     /** Stock is held until this time; unpaid orders after it are cancelled and stock released */
     reservedUntil: timestamp('reserved_until', { withTimezone: true }).notNull(),
     paidAt: timestamp('paid_at', { withTimezone: true }),
@@ -521,7 +542,16 @@ export const sellerOrders = pgTable(
     sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
     status: sellerOrderStatusEnum('status').notNull().default('AWAITING_PAYMENT'),
     subtotalKobo: bigint('subtotal_kobo', { mode: 'number' }).notNull(),
-    commissionKobo: bigint('commission_kobo', { mode: 'number' }).notNull(),
+    discountKobo: bigint('discount_kobo', { mode: 'number' }).notNull().default(0),
+    shippingKobo: bigint('shipping_kobo', { mode: 'number' }).notNull().default(0),
+    vatKobo: bigint('vat_kobo', { mode: 'number' }).notNull().default(0),
+    totalKobo: bigint('total_kobo', { mode: 'number' }).notNull().default(0),
+    /** Store's commission rate at the time of sale */
+    commissionBps: integer('commission_bps').notNull().default(0),
+    /** Computed in the payments phase from the approved commission model; empty until then */
+    commissionKobo: bigint('commission_kobo', { mode: 'number' }),
+    /** Buyer is the store's owner: excluded from sales counts, rankings and rewards; listed for admin review */
+    isSelfPurchase: boolean('is_self_purchase').notNull().default(false),
     trackingNumber: text('tracking_number'),
     shippedAt: timestamp('shipped_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
@@ -531,6 +561,9 @@ export const sellerOrders = pgTable(
   (t) => [
     uniqueIndex('seller_orders_order_seller_idx').on(t.orderId, t.sellerId),
     index('seller_orders_seller_status_idx').on(t.sellerId, t.status),
+    index('seller_orders_self_purchase_idx').on(t.createdAt).where(sql`${t.isSelfPurchase}`),
+    check('seller_orders_total_consistent', sql`${t.totalKobo} = ${t.subtotalKobo} - ${t.discountKobo} + ${t.shippingKobo} + ${t.vatKobo}`),
+    check('seller_orders_amounts_valid', sql`${t.subtotalKobo} >= 0 AND ${t.discountKobo} BETWEEN 0 AND ${t.subtotalKobo} AND ${t.shippingKobo} >= 0 AND ${t.vatKobo} >= 0`),
   ],
 );
 
@@ -547,6 +580,7 @@ export const orderItems = pgTable(
     sku: text('sku').notNull(),
     colorName: text('color_name'),
     sizeLabel: text('size_label'),
+    colorHex: text('color_hex'),
     imageUrl: text('image_url'),
     unitPriceKobo: bigint('unit_price_kobo', { mode: 'number' }).notNull(),
     quantity: integer('quantity').notNull(),
@@ -612,6 +646,52 @@ export const webhookEvents = pgTable(
     error: text('error'),
   },
   (t) => [uniqueIndex('webhook_events_provider_event_idx').on(t.provider, t.eventId)],
+);
+
+/** Stock held for an unpaid order. Available = stock − unexpired ACTIVE holds (see variant_available()). */
+export const stockReservations = pgTable(
+  'stock_reservations',
+  {
+    id: id(),
+    variantId: uuid('variant_id').notNull().references(() => productVariants.id, { onDelete: 'restrict' }),
+    orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+    quantity: integer('quantity').notNull(),
+    status: stockReservationStatusEnum('status').notNull().default('ACTIVE'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    releaseReason: text('release_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('stock_reservations_order_variant_uq').on(t.orderId, t.variantId),
+    index('stock_reservations_active_idx').on(t.variantId).where(sql`${t.status} = 'ACTIVE'`),
+    check('stock_reservations_qty_range', sql`${t.quantity} BETWEEN 1 AND 10`),
+  ],
+);
+
+/** Side effects (emails) written in the same transaction as the change; sent later by the outbox worker. */
+export const outboxEvents = pgTable(
+  'outbox_events',
+  {
+    id: id(),
+    type: text('type').notNull(),
+    aggregateId: uuid('aggregate_id').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: outboxStatusEnum('status').notNull().default('PENDING'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    leaseOwner: text('lease_owner'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: createdAt(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('outbox_events_due_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'PENDING'`),
+    index('outbox_events_lease_idx').on(t.leaseUntil).where(sql`${t.status} = 'SENDING'`),
+    check('outbox_lease_consistent', sql`(${t.status} = 'SENDING' AND ${t.leaseOwner} IS NOT NULL AND ${t.leaseUntil} IS NOT NULL) OR (${t.status} <> 'SENDING' AND ${t.leaseOwner} IS NULL AND ${t.leaseUntil} IS NULL)`),
+    check('outbox_attempts_nonneg', sql`${t.attempts} >= 0`),
+  ],
 );
 
 export const newsletterSubscribers = pgTable('newsletter_subscribers', {

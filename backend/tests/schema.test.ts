@@ -1,3 +1,4 @@
+import { makeOrder } from './fixtures.js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db, pool } from '../src/db/client.js';
@@ -91,25 +92,21 @@ describe('database rules', () => {
   it('keeps an order item when its variant is deleted (snapshot survives)', async () => {
     const { user, seller, product } = await makeStore();
     const [variant] = await db.insert(s.productVariants).values({ productId: product.id, sku: 'SKU-9', priceKobo: 5_000_000 }).returning();
-    const [order] = await db.insert(s.orders).values({ ...orderBase(user.id), orderNumber: 'KV-TEST-1' }).returning();
-    const [so] = await db.insert(s.sellerOrders).values({
-      orderId: order.id, sellerId: seller.id, subtotalKobo: 5_000_000, commissionKobo: 500_000,
-    }).returning();
-    await db.insert(s.orderItems).values({
-      orderId: order.id, sellerOrderId: so.id, variantId: variant.id, productId: product.id,
-      productSlug: 'tote', productName: 'Tote', sku: 'SKU-9', unitPriceKobo: 5_000_000, quantity: 1, lineTotalKobo: 5_000_000,
-    });
+    const { order } = await makeOrder(user.id, [{
+      sellerId: seller.id, items: [{ unitPriceKobo: 5_000_000, variantId: variant.id, productId: product.id, sku: 'SKU-9' }],
+    }]);
     await db.delete(s.productVariants).where(eq(s.productVariants.id, variant.id));
     const [item] = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, order.id));
     expect(item.variantId).toBeNull();
-    expect(item.productName).toBe('Tote');
+    expect(item.productName).toBe('Item 0');
     expect(item.unitPriceKobo).toBe(5_000_000);
   });
 
   it('allows one order per idempotency key per user', async () => {
-    const { user } = await makeStore();
-    await db.insert(s.orders).values({ ...orderBase(user.id), orderNumber: 'KV-1' });
-    const err = await failure(db.insert(s.orders).values({ ...orderBase(user.id), orderNumber: 'KV-2' }));
+    const { user, seller } = await makeStore();
+    const items = [{ unitPriceKobo: 100_000 }];
+    await makeOrder(user.id, [{ sellerId: seller.id, items }], { orderNumber: 'KV-1', idempotencyKey: 'same' });
+    const err = await failure(makeOrder(user.id, [{ sellerId: seller.id, items }], { orderNumber: 'KV-2', idempotencyKey: 'same' }));
     expect(isUniqueViolation(err)).toBe(true);
   });
 
@@ -124,8 +121,8 @@ describe('database rules', () => {
 
 describe('payment safety rules (payments module comes last; rules are in place now)', () => {
   async function anOrder() {
-    const { user } = await makeStore();
-    const [order] = await db.insert(s.orders).values({ ...orderBase(user.id), orderNumber: 'KV-PAY-1' }).returning();
+    const { user, seller } = await makeStore();
+    const { order } = await makeOrder(user.id, [{ sellerId: seller.id, items: [{ unitPriceKobo: 100_000 }] }], { orderNumber: 'KV-PAY-1' });
     return { user, order };
   }
 
@@ -151,7 +148,7 @@ describe('payment safety rules (payments module comes last; rules are in place n
 
   it('stores one idempotency record per user, action and key', async () => {
     const { user } = await makeStore();
-    const k = { userId: user.id, scope: 'checkout', key: 'abc', requestHash: 'h', expiresAt: new Date(Date.now() + 86400_000) };
+    const k = { userId: user.id, scope: 'checkout', key: 'abc', requestHash: 'h' }; // checkout keys never expire
     await db.insert(s.idempotencyKeys).values(k);
     expect(isUniqueViolation(await failure(db.insert(s.idempotencyKeys).values(k)))).toBe(true);
   });

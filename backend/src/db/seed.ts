@@ -186,7 +186,7 @@ async function main() {
     .values([
       { code: 'standard', name: 'Standard Delivery', carrierLabel: 'Nationwide courier, insured', etaLabel: '3-5 business days', zone: 'DOMESTIC', priceKobo: kobo(5000), freeOverKobo: kobo(350000), sortOrder: 0 },
       { code: 'express', name: 'Express Delivery', carrierLabel: 'Express courier, major cities', etaLabel: '1-2 business days', zone: 'DOMESTIC', priceKobo: kobo(12000), sortOrder: 1 },
-      { code: 'priority', name: 'Same-Day Lagos', carrierLabel: 'KOVA dispatch rider, Lagos only', etaLabel: 'Same day if ordered by 12 noon', zone: 'DOMESTIC', priceKobo: kobo(15000), sortOrder: 2 },
+      { code: 'priority', name: 'Same-Day Lagos', carrierLabel: 'KOVA dispatch rider, Lagos only', etaLabel: 'Same day if ordered by 12 noon', zone: 'DOMESTIC', priceKobo: kobo(15000), allowedStates: ['Lagos'], sortOrder: 2 },
       { code: 'international', name: 'International Express', carrierLabel: 'Worldwide express courier, tracked', etaLabel: '5-10 business days', zone: 'INTERNATIONAL', priceKobo: kobo(95000), sortOrder: 3 },
     ])
     .onConflictDoNothing({ target: s.shippingRates.code });

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../src/db/client.js';
 import * as s from '../src/db/schema.js';
 import { app, authed, closeConnections, login, makeUser, resetDatabase } from './helpers.js';
-import { makeCategory, makeCoupon, makeProduct, makeRates, makeStore } from './fixtures.js';
+import { makeCategory, makeCoupon, makeOrder, makeProduct, makeRates, makeStore } from './fixtures.js';
 
 afterAll(closeConnections);
 beforeEach(resetDatabase);
@@ -289,9 +289,12 @@ describe('coupons (preview only)', () => {
     const gone = await makeCoupon({ code: 'GONE', maxUses: 1 });
     const mine = await makeCoupon({ code: 'ONCE', maxUsesPerUser: 1 });
     const other = await makeUser();
+    const store = (await db.select().from(s.sellers).limit(1))[0];
+    const otherOrder = (await makeOrder(other.id, [{ sellerId: store.id, items: [{ unitPriceKobo: 100 }] }])).order;
+    const myOrder = (await makeOrder(u.id, [{ sellerId: store.id, items: [{ unitPriceKobo: 100 }] }])).order;
     await db.insert(s.couponRedemptions).values([
-      { couponId: gone.id, userId: other.id, orderId: randomUUID(), discountKobo: 1, status: 'CONFIRMED' },
-      { couponId: mine.id, userId: u.id, orderId: randomUUID(), discountKobo: 1, status: 'RESERVED' },
+      { couponId: gone.id, userId: other.id, orderId: otherOrder.id, discountKobo: 1, status: 'CONFIRMED' },
+      { couponId: mine.id, userId: u.id, orderId: myOrder.id, discountKobo: 1, status: 'RESERVED', expiresAt: new Date(Date.now() + 30 * 60_000) },
     ]);
     const cases: [string, string][] = [
       ['NOPE', 'COUPON_NOT_FOUND'], ['OLD', 'COUPON_EXPIRED'], ['SOON', 'COUPON_NOT_STARTED'], ['OFF', 'COUPON_INACTIVE'],

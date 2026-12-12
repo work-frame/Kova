@@ -63,3 +63,45 @@ export async function makeCoupon(values: Partial<typeof s.coupons.$inferInsert> 
   const [c] = await db.insert(s.coupons).values({ description: values.code, type: 'PERCENT', value: 10, ...values }).returning();
   return c;
 }
+
+type OrderItemSpec = { unitPriceKobo: number; quantity?: number; variantId?: string | null; productId?: string; sku?: string };
+type StoreSpec = { sellerId: string; items: OrderItemSpec[]; discountKobo?: number; shippingKobo?: number; vatKobo?: number };
+
+/**
+ * A complete, consistent order (order + one store order per store + items) written in one transaction, so it
+ * passes the commit-time money check (migration 0005). Amounts in kobo.
+ */
+export async function makeOrder(userId: string, stores: StoreSpec[], opts: { orderNumber?: string; idempotencyKey?: string } = {}) {
+  const groups = stores.map((st) => {
+    const subtotal = st.items.reduce((sum, it) => sum + it.unitPriceKobo * (it.quantity ?? 1), 0);
+    const discount = st.discountKobo ?? 0, shipping = st.shippingKobo ?? 0, vat = st.vatKobo ?? 0;
+    return { st, subtotal, discount, shipping, vat, total: subtotal - discount + shipping + vat };
+  });
+  const sum = (f: (g: (typeof groups)[number]) => number) => groups.reduce((a, g) => a + f(g), 0);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return db.transaction(async (tx) => {
+    const [order] = await tx.insert(s.orders).values({
+      orderNumber: opts.orderNumber ?? `KV-T-${suffix}`, userId, idempotencyKey: opts.idempotencyKey ?? `key-${suffix}`,
+      shipFirstName: 'Ada', shipLastName: 'Obi', shipPhone: '+234 803 000 0000', shipEmail: 'ada@test.ng',
+      shipAddressLine1: '1 Allen Avenue', shipCity: 'Ikeja', shipState: 'Lagos', shipCountry: 'Nigeria',
+      shippingRateCode: 'standard', shippingRateName: 'Standard Delivery', vatRateBps: 750,
+      subtotalKobo: sum((g) => g.subtotal), discountKobo: sum((g) => g.discount), shippingKobo: sum((g) => g.shipping),
+      vatKobo: sum((g) => g.vat), totalKobo: sum((g) => g.total), reservedUntil: new Date(Date.now() + 30 * 60_000),
+    }).returning();
+    const sellerOrders = [];
+    for (const g of groups) {
+      const [so] = await tx.insert(s.sellerOrders).values({
+        orderId: order.id, sellerId: g.st.sellerId, subtotalKobo: g.subtotal, discountKobo: g.discount,
+        shippingKobo: g.shipping, vatKobo: g.vat, totalKobo: g.total, commissionBps: 1000,
+      }).returning();
+      sellerOrders.push(so);
+      await tx.insert(s.orderItems).values(g.st.items.map((it, i) => ({
+        orderId: order.id, sellerOrderId: so.id, variantId: it.variantId ?? null,
+        productId: it.productId ?? crypto.randomUUID(), productSlug: `item-${i}`, productName: `Item ${i}`,
+        sku: it.sku ?? `SKU-${suffix}-${i}`, unitPriceKobo: it.unitPriceKobo, quantity: it.quantity ?? 1,
+        lineTotalKobo: it.unitPriceKobo * (it.quantity ?? 1),
+      })));
+    }
+    return { order, sellerOrders };
+  });
+}

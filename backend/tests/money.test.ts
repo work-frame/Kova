@@ -6,7 +6,7 @@ import { db, pool } from '../src/db/client.js';
 import * as s from '../src/db/schema.js';
 import { koboFromDb } from '../src/shared/money.js';
 import { app, authed, closeConnections, login, makeUser, resetDatabase } from './helpers.js';
-import { makeCategory, makeProduct, makeRates, makeStore } from './fixtures.js';
+import { makeCategory, makeOrder, makeProduct, makeRates, makeStore } from './fixtures.js';
 
 afterAll(closeConnections);
 beforeEach(resetDatabase);
@@ -61,17 +61,14 @@ describe('schema', () => {
 describe('reading and writing large values', () => {
   it('round-trips an order above ₦21.4 million exactly', async () => {
     const buyer = await makeUser();
-    const total = 30_000_000_000 + 500_000 + 2_250_000_000; // ₦322,505,000
-    const [row] = await db.insert(s.orders).values({
-      orderNumber: 'KV-BIG', userId: buyer.id, idempotencyKey: 'big', shipFirstName: 'A', shipLastName: 'O', shipPhone: '+234',
-      shipEmail: 'a@t.ng', shipAddressLine1: 'x', shipCity: 'Ikeja', shipState: 'Lagos', shipCountry: 'Nigeria',
-      shippingRateCode: 'standard', shippingRateName: 'Standard', vatRateBps: 750, reservedUntil: new Date(),
-      subtotalKobo: 30_000_000_000, discountKobo: 0, shippingKobo: 500_000, vatKobo: 2_250_000_000, totalKobo: total,
-    }).returning();
-    const [back] = await db.select().from(s.orders).where(eq(s.orders.id, row.id));
-    expect(back.totalKobo).toBe(32_250_500_000);
+    const { store } = await makeStore('Big Store');
+    const { order } = await makeOrder(buyer.id, [{
+      sellerId: store.id, items: [{ unitPriceKobo: 3_000_000_000, quantity: 10 }], shippingKobo: 500_000, vatKobo: 2_250_000_000,
+    }]);
+    const [back] = await db.select().from(s.orders).where(eq(s.orders.id, order.id));
+    expect(back.totalKobo).toBe(32_250_500_000); // ₦322,505,000
     expect(typeof back.totalKobo).toBe('number');
-    const { rows } = await pool.query(`SELECT total_kobo, total_kobo * 2 AS doubled FROM orders WHERE id = $1`, [row.id]);
+    const { rows } = await pool.query(`SELECT total_kobo, total_kobo * 2 AS doubled FROM orders WHERE id = $1`, [order.id]);
     expect(rows[0]).toEqual({ total_kobo: 32_250_500_000, doubled: 64_501_000_000 }); // raw driver reads are guarded too
   });
 

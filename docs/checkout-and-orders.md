@@ -1,0 +1,460 @@
+# Checkout and orders (Phase 2): design proposal
+
+**Status: proposal for review. No code written, no migration generated or applied.**
+Prepared 2026-12-12 after Phase 1 acceptance (commit `7beee8e`, 140 tests).
+
+Settled by the project owner before this proposal:
+
+| Decision | Outcome |
+|---|---|
+| Money column size | `BIGINT` for every money value in kobo across orders and payments (audit in section 11) |
+| Stock hold | 30 minutes. Expiry is enforced inside every stock check, not only by a cleanup job |
+| Store owners buying their own products | Allowed and flagged; excluded from qualifying sales, rankings, rewards and promotions |
+
+Out of scope for Phase 2: taking payment, refunds, payouts, commission maths, seller fulfilment screens.
+Orders created in Phase 2 stay **awaiting payment** until the payments phase confirms them. No payment is faked.
+
+---
+
+## 1. Checkout at a glance
+
+```
+Customer bag (Phase 1, preview)
+      │  POST /api/v1/checkout   Idempotency-Key: <uuid>   { addressId, expectedTotal }
+      ▼
+ONE database transaction
+  1. idempotency key: claim it, or return the stored result
+  2. lock the customer's bag row
+  3. rebuild the bag from live data; refuse if anything needs attention
+  4. lock coupon row (if any) and reserve one use
+  5. lock variant rows (sorted by id) and reserve stock for 30 minutes
+  6. create the order, one store order per store, order items (price snapshots)
+  7. remove the ordered lines from the bag
+  8. store the response against the idempotency key
+COMMIT
+      │
+      ▼
+after commit: "order received, awaiting payment" email (failure is logged, never rolls back)
+```
+
+If any step fails, the whole transaction rolls back: no order, no stock held, no coupon use, bag unchanged.
+
+## 2. Transaction flow in detail
+
+Isolation level: **READ COMMITTED** with explicit row locks (`SELECT ... FOR UPDATE`). Serializable isolation is
+not needed because every contested value (bag, coupon uses, variant stock) is read under a lock.
+
+Settings inside the transaction: `SET LOCAL lock_timeout = '5s'`, `SET LOCAL statement_timeout = '15s'`.
+
+**Lock order (always the same, which prevents deadlocks between checkouts):**
+
+1. `idempotency_keys` row (unique index insert)
+2. `carts` row of this customer
+3. `coupons` row, if a coupon is applied
+4. `product_variants` rows, **sorted by variant id**
+
+| Step | What happens | Refuses with |
+|---|---|---|
+| 0. Request checks | Body strict (Zod). `Idempotency-Key` header is a UUID. `addressId` belongs to the customer (404 otherwise) | 422, 404 |
+| 1. Idempotency | `INSERT ... ON CONFLICT DO NOTHING` (section 6) | stored response, or 422 `IDEMPOTENCY_KEY_REUSED` |
+| 2. Lock bag | `SELECT ... FROM carts WHERE user_id = $1 FOR UPDATE` | 422 `BAG_EMPTY` |
+| 3. Revalidate | Same code as `GET /bag` (one function, so preview and checkout can't drift): every line must be `ok` (no sold-out, unavailable, short stock or unacknowledged price change); delivery method valid for the address (zone, and states for same-day Lagos); address country matches the bag destination | 409 `BAG_NEEDS_ATTENTION` (with the fresh bag), 409 `DESTINATION_CHANGED`, 422 `DELIVERY_METHOD_UNAVAILABLE` |
+| 3b. Total guard | Server computes the total. If it differs from `expectedTotal` (the amount the customer saw), refuse. `expectedTotal` is only compared, never used | 409 `TOTAL_CHANGED` (with the fresh bag) |
+| 4. Coupon | Lock coupon row, recount live uses, insert `RESERVED` redemption (section 5) | 409 `COUPON_EXHAUSTED`, `COUPON_ALREADY_USED`, other coupon codes |
+| 5. Stock | Lock variant rows in id order, compute available, insert reservations (section 4) | 409 `OUT_OF_STOCK` (with the fresh bag) |
+| 6. Create order | `orders`, `seller_orders`, `order_items`, first `order_events` row | constraint errors = 500 (bug, logged) |
+| 7. Bag | Delete the ordered lines and clear the coupon | |
+| 8. Save result | Store response status and body on the idempotency row | |
+
+After commit: send the email; on failure log it with the order number. The order is unaffected.
+
+**Retries.** Deadlock (`40P01`), serialization failure (`40001`) or lock timeout (`55P03`) roll the transaction back.
+The server retries the whole transaction up to 3 times with 50 to 200 ms random waits, then answers
+503 `CHECKOUT_BUSY` with `Retry-After: 2`. Retrying is safe because nothing from a rolled-back attempt survives.
+
+## 3. Rules the bag already enforces, reused at checkout
+
+The Phase 1 bag function becomes the single source of truth for prices, statuses, groups, discount shares,
+delivery and VAT. Checkout calls it inside the transaction (with the locks held) and copies its numbers into the
+order. A bag line counts only if its status is `ok`; checkout never "fixes" a bag silently.
+
+## 4. Stock reservations
+
+### Model
+
+`product_variants.stock` keeps meaning **units on hand, not yet sold**. Holds live in a new table:
+
+```
+stock_reservations
+  id, variant_id → product_variants, order_id → orders, quantity (1..10),
+  status  ACTIVE | CONSUMED | RELEASED,
+  expires_at, created_at, released_at, release_reason
+  partial index (variant_id) WHERE status = 'ACTIVE'
+```
+
+**Available to sell** = `stock − sum(quantity of ACTIVE reservations with expires_at > now())`.
+
+The `expires_at > now()` condition is in the formula itself. An expired hold stops counting the moment it expires,
+whether or not the cleanup job has run (the owner's requirement). Cleanup only tidies statuses.
+
+### Why a reservation table instead of subtracting stock at checkout
+
+Subtracting stock at checkout and adding it back on expiry means expired holds keep stock hidden until a job runs.
+With the table, expiry is a condition in every query, so there is nothing to undo. It also records which order holds
+which units, which cancellation and the admin need.
+
+### Concurrency: two customers, one unit left
+
+Both checkouts lock the variant row with `SELECT ... FOR UPDATE`. The second waits for the first to commit.
+
+```
+T1  lock variant X                    T2  lock variant X  (waits)
+T1  available = 1 − 0 = 1 ✓
+T1  insert reservation (1 unit)
+T1  COMMIT                            T2  (lock acquired) available = 1 − 1 = 0 ✗
+                                      T2  ROLLBACK → 409 OUT_OF_STOCK
+```
+
+The available count is computed **after** the lock is taken, so it always includes the other checkout's committed
+hold. Multi-store bags lock several variants; sorting by id means two checkouts never wait on each other in a
+circle.
+
+### What uses "available"
+
+One SQL function shared by the catalogue (public stock, capped at 10), the bag (line statuses), and checkout. This
+changes Phase 1 code in one place: the bag and catalogue read `available` instead of raw `stock`. Their tests stay
+and gain cases for held stock.
+
+### On payment (payments phase; built and tested now as a service function, not exposed)
+
+`confirmOrderPaid(orderId)` in one transaction: lock the order and its variants in id order, then for each
+reservation set `stock = stock − quantity` (the `stock >= 0` check is the backstop), mark the reservation
+`CONSUMED`, confirm the coupon redemption, and move the order to `PAID` and store orders to `TO_FULFIL`.
+If a hold had already expired and the units were sold to someone else, the function reports it; the payments phase
+decides between re-holding and refunding (see open question Q5).
+
+## 5. Coupon reservation
+
+`coupon_redemptions` already exists (`RESERVED`, `CONFIRMED`, `RELEASED`; one per order). Changes: add
+`expires_at` (= the order's hold expiry) and widen `discount_kobo` to `BIGINT`.
+
+**Live uses** = `CONFIRMED` + (`RESERVED` where `expires_at > now()`). The same expiry rule as stock, for the same
+reason.
+
+At checkout, with the coupon row locked (`SELECT ... FROM coupons WHERE id = $1 FOR UPDATE`):
+
+1. Recheck active, dates, minimum spend, store scope (as the bag does).
+2. Count live uses overall (against `max_uses`) and for this customer (against `max_uses_per_user`).
+3. Insert a `RESERVED` redemption with the discount amount and `expires_at`.
+
+Two customers racing for the last use of a coupon queue on the coupon row lock; the second recounts after the first
+commits and gets `COUPON_EXHAUSTED`. One customer using a once-per-customer code in two checkouts at once is caught
+the same way. The lock is held for milliseconds, so a busy coupon slows checkouts slightly; it never double-counts.
+
+The bag preview (Phase 1) switches to the same live-use count so the preview and checkout agree.
+
+`coupons.used_count` becomes a confirmed-uses counter, increased only by `confirmOrderPaid`. Limits are always
+checked against the redemption rows, never the counter.
+
+The order snapshots the coupon's `funded_by` and `platform_share_bps`, so editing a coupon later can't change the
+history of past orders. Payout maths stays in the payments phase.
+
+## 6. Idempotency and duplicate orders
+
+The storefront creates one UUID when the customer reaches the review step and sends it as `Idempotency-Key` on
+every attempt for that checkout (double clicks, network retries, refresh).
+
+Inside the checkout transaction:
+
+```sql
+INSERT INTO idempotency_keys (user_id, scope, key, request_hash, expires_at)
+VALUES ($user, 'checkout', $key, $hash, now() + interval '24 hours')
+ON CONFLICT (user_id, scope, key) DO NOTHING
+RETURNING id;
+```
+
+| Situation | Result |
+|---|---|
+| New key | Row claimed, checkout runs, response saved on the row before commit |
+| Same key, earlier attempt committed | Insert does nothing; return the saved response (same order, same status) |
+| Same key, earlier attempt still running | Postgres makes the second insert wait on the unique index until the first finishes, then the row above applies |
+| Same key, earlier attempt failed (rolled back) | The row was rolled back too, so this attempt runs fresh. Right behaviour: stock may be available now |
+| Same key, different request body (hash differs) | 422 `IDEMPOTENCY_KEY_REUSED` |
+| Key older than 24 hours | Treated as new (a sweeper deletes expired rows) |
+
+Second guard: `orders` keeps its unique `(user_id, idempotency_key)`.
+
+Third guard: checkout removes the ordered lines from the bag. A second checkout with a **new** key (a bug in the
+client) finds an empty bag and gets 422 `BAG_EMPTY` instead of creating a second order.
+
+`request_hash` = SHA-256 of the canonical request body (`addressId`, `expectedTotal`).
+
+## 7. Customer order and store orders
+
+```
+orders (what the customer bought, one payment)
+├── seller_orders (one per store: what that store ships)
+│   └── order_items (price snapshots)
+├── stock_reservations
+├── coupon_redemptions
+└── order_events (timeline)
+```
+
+Per store group the numbers come straight from the bag calculation (Phase 1 rules, unchanged):
+
+| `seller_orders` column | Value |
+|---|---|
+| `subtotal_kobo` | sum of that store's line totals |
+| `discount_kobo` | that store's discount share (proportional for site-wide coupons, all of it for a store coupon) |
+| `shipping_kobo` | that store's delivery (once per store, free at the threshold) |
+| `vat_kobo` | VAT on `subtotal − discount` (+ delivery if `VAT_ON_DELIVERY`) |
+| `total_kobo` | `subtotal − discount + shipping + vat` (CHECK constraint) |
+| `commission_bps` | store's rate at the time of sale (snapshot) |
+| `commission_kobo` | **NULL until the payments phase** (not finalised now, as agreed) |
+| `is_self_purchase` | section 8 |
+
+`orders` carries the sums. Database rules that keep the money consistent:
+
+- `order_items`: `line_total = unit_price × quantity` (exists).
+- `seller_orders`: `total = subtotal − discount + shipping + vat`, all amounts ≥ 0, `discount ≤ subtotal` (new).
+- `orders`: `total = subtotal − discount + shipping + vat` (exists).
+- **New deferred constraint trigger** (checked at commit): each order's subtotal, discount, shipping, VAT and total
+  equal the sums of its store orders, and each store order's subtotal equals the sum of its items. A bug that
+  writes mismatched totals fails the whole checkout instead of storing it.
+
+Snapshots kept on the order so later edits don't rewrite history: product name, slug, SKU, colour, size, image,
+unit price (items); delivery method code and name; VAT rate and VAT-on-delivery setting; coupon code, funding
+source and platform share; full delivery address and contact email.
+
+Order number: `KV-YYMMDD-XXXXXX` (6 random characters, no look-alike letters), unique; on the rare collision the
+insert is retried inside a savepoint.
+
+## 8. Self-purchases
+
+At order creation, `seller_orders.is_self_purchase = (orders.user_id = sellers.user_id)`, decided inside the
+transaction from current data.
+
+| Effect | Where |
+|---|---|
+| Not added to `products.sales_count` when paid | `confirmOrderPaid` skips flagged store orders |
+| Not in best-seller rankings or any sales-based promotion | they read `sales_count` |
+| No seller rewards or promotional benefits | payments phase reads the flag |
+| Listed for admin fraud review | partial index on `is_self_purchase = true`; admin list in the admin phase |
+| Order is otherwise normal | the owner gets their item; stock and coupons work the same |
+
+## 9. Order history and cancellation
+
+| Endpoint | Rule |
+|---|---|
+| `GET /orders` | Signed-in customer's orders only, newest first, paginated |
+| `GET /orders/:orderNumber` | Own orders only (404 otherwise); items, store groups, totals, address, timeline |
+| `POST /orders/:orderNumber/cancel` | Allowed while `PENDING_PAYMENT`. Idempotent (cancelling twice returns the cancelled order) |
+| `POST /orders/:orderNumber/reorder` | Puts the items back in the bag at **current** prices, within stock and the 10-unit limit; reports anything that couldn't be added |
+
+Cancelling an unpaid order, in one transaction, with the order row locked:
+
+1. Order → `CANCELLED` (`cancel_reason = 'customer'`), store orders → `CANCELLED`.
+2. Its `ACTIVE` reservations → `RELEASED` (stock becomes available immediately).
+3. Its `RESERVED` coupon redemption → `RELEASED` (the use is returned).
+4. Timeline event added.
+
+Paid orders can't be cancelled by the customer in Phase 2 (409 `ORDER_ALREADY_PAID`); refunds and post-payment
+cancellation arrive with payments.
+
+Race between cancel and payment confirmation: both lock the order row first, so one wins cleanly. If payment
+confirms first, cancel answers `ORDER_ALREADY_PAID`; if cancel wins, the payments phase sees a cancelled order and
+refunds.
+
+Status shown to the storefront (the frontend `OrderStatus` type gains `awaiting_payment` during integration):
+
+| Database | Storefront |
+|---|---|
+| `PENDING_PAYMENT` | `awaiting_payment` |
+| `PAID`, `PROCESSING` | `confirmed`, `processing` |
+| `SHIPPED`, `DELIVERED` | `shipped`, `delivered` |
+| `CANCELLED` (any reason), `REFUNDED` | `cancelled` |
+
+## 10. Releasing expired holds
+
+Correctness never depends on this job (section 4): expired holds stop counting immediately. The job tidies up:
+
+- Runs inside the API process every 60 seconds. Only one instance works at a time: `pg_try_advisory_lock`. No new
+  infrastructure.
+- Picks up to 100 orders `WHERE status = 'PENDING_PAYMENT' AND reserved_until < now()` with
+  `FOR UPDATE SKIP LOCKED` (never blocks a customer's request on the same order).
+- Each order expires in its own transaction: order and store orders → `CANCELLED` with
+  `cancel_reason = 'payment_timeout'`, reservations → `RELEASED`, coupon → `RELEASED`, timeline event.
+- Also deletes `idempotency_keys` past `expires_at`.
+- A crash part-way loses nothing: finished orders are committed, the rest are picked up next minute.
+- Reading an expired order (`GET /orders/...`) expires it on the spot using the same function, so the customer
+  never sees an expired order shown as awaiting payment.
+
+## 11. Schema changes and migration plan
+
+Two migrations, so each can be reviewed and reversed on its own.
+
+### `0004_money_bigint`: type changes only
+
+The audit found every money column is 32-bit `integer` (limit ₦21,474,836.47). All move to `BIGINT`:
+
+| Table | Columns |
+|---|---|
+| `product_variants` | `price_kobo`, `compare_at_kobo` |
+| `products` | `min_price_kobo` |
+| `cart_items` | `price_seen_kobo` |
+| `shipping_rates` | `price_kobo`, `free_over_kobo` |
+| `coupons` | `value` (kobo for FIXED; a whole percent for PERCENT, stays in range), `min_subtotal_kobo` |
+| `coupon_redemptions` | `discount_kobo` |
+| `orders` | `subtotal_kobo`, `discount_kobo`, `shipping_kobo`, `vat_kobo`, `total_kobo` |
+| `seller_orders` | `subtotal_kobo`, `commission_kobo` |
+| `order_items` | `unit_price_kobo`, `line_total_kobo` |
+| `payments` | `amount_kobo` |
+
+**Deliberate exceptions (stay `integer`) and why they're safe:** `*_bps` columns (basis points, at most 10,000),
+`coupons.max_uses`, `max_uses_per_user`, `used_count`, `quantity` columns (at most 10), `sort_order`, `stock`,
+`sales_count`, `review_count`, `helpful_count`. None hold money.
+
+Unit prices move too, although no product costs ₦21 million: one type for every kobo value means
+`price × quantity` and every sum can never overflow a column, and nobody has to remember which column is narrow.
+
+`ALTER COLUMN ... TYPE bigint` rewrites the table. With the current data (13 products, no orders) this takes
+milliseconds. Existing CHECK constraints keep working unchanged.
+
+### `0005_checkout`: new structures
+
+```sql
+CREATE TYPE stock_reservation_status AS ENUM ('ACTIVE', 'CONSUMED', 'RELEASED');
+CREATE TABLE stock_reservations (
+  id uuid PRIMARY KEY, variant_id uuid NOT NULL REFERENCES product_variants ON DELETE RESTRICT,
+  order_id uuid NOT NULL REFERENCES orders ON DELETE CASCADE,
+  quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 10),
+  status stock_reservation_status NOT NULL DEFAULT 'ACTIVE',
+  expires_at timestamptz NOT NULL, released_at timestamptz, release_reason text, created_at timestamptz NOT NULL,
+  UNIQUE (order_id, variant_id)
+);
+CREATE INDEX stock_reservations_active_idx ON stock_reservations (variant_id) WHERE status = 'ACTIVE';
+
+ALTER TABLE coupon_redemptions ADD COLUMN expires_at timestamptz;
+ALTER TABLE coupon_redemptions ADD CONSTRAINT coupon_redemptions_order_fk FOREIGN KEY (order_id) REFERENCES orders;
+
+ALTER TABLE seller_orders ADD COLUMN discount_kobo bigint NOT NULL DEFAULT 0,
+  ADD COLUMN shipping_kobo bigint NOT NULL DEFAULT 0, ADD COLUMN vat_kobo bigint NOT NULL DEFAULT 0,
+  ADD COLUMN total_kobo bigint NOT NULL DEFAULT 0, ADD COLUMN commission_bps integer NOT NULL DEFAULT 0,
+  ADD COLUMN is_self_purchase boolean NOT NULL DEFAULT false,
+  ALTER COLUMN commission_kobo DROP NOT NULL;
+ALTER TABLE seller_orders ADD CONSTRAINT seller_orders_total_consistent
+  CHECK (total_kobo = subtotal_kobo - discount_kobo + shipping_kobo + vat_kobo),
+  ADD CONSTRAINT seller_orders_amounts_valid CHECK (subtotal_kobo >= 0 AND discount_kobo BETWEEN 0 AND subtotal_kobo
+    AND shipping_kobo >= 0 AND vat_kobo >= 0);
+CREATE INDEX seller_orders_self_purchase_idx ON seller_orders (created_at) WHERE is_self_purchase;
+
+ALTER TABLE orders ADD COLUMN cancel_reason text, ADD COLUMN vat_on_delivery boolean NOT NULL DEFAULT false,
+  ADD COLUMN coupon_funded_by coupon_funding, ADD COLUMN coupon_platform_share_bps integer;
+ALTER TABLE order_items ADD COLUMN color_hex text;
+
+ALTER TABLE shipping_rates ADD COLUMN allowed_states text[];   -- NULL = everywhere in the zone; same-day = {'Lagos'}
+
+-- deferred constraint trigger: order totals = sums of store orders; store subtotal = sum of items
+CREATE FUNCTION check_order_totals() ...;  CREATE CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED ...;
+```
+
+Plus a SQL function `variant_available(variant_id)` used by the catalogue, bag and checkout.
+
+The seed sets `allowed_states = {'Lagos'}` on same-day delivery. Both migrations only add or widen; nothing is
+dropped. The written reverse SQL goes in the migration notes, though production has no data yet.
+
+## 12. Large numbers in JavaScript
+
+- Drizzle `bigint(..., { mode: 'number' })`: Postgres sends `int8` as text; Drizzle turns it into a JS number.
+- JS numbers are exact for whole numbers up to 9,007,199,254,740,991 kobo (about ₦90 trillion).
+- Largest possible order: 50 lines × 10 units × a unit-price cap. With a proposed cap of **₦50 million per unit**
+  (enforced when stores set prices, and by a CHECK constraint) the largest order is ₦25 billion =
+  2.5 × 10¹² kobo, 3,600 times below the safe limit. All arithmetic stays exact integers.
+- `sum()` of `bigint` columns returns `numeric` (text). Every aggregate is cast in SQL (`::bigint`) and read through
+  one helper, `koboFromDb()`, that throws if a value is not a safe integer.
+- `toNaira(kobo)` (`kobo / 100`) is only used to build responses. Any naira value coming in (`expectedTotal`,
+  acknowledged prices) goes through `toKobo()` (`Math.round(naira × 100)`), exact for every amount below the
+  safe limit.
+- Tests include an order above ₦21.4 million and a bag at the per-unit cap.
+
+## 13. Failure handling
+
+| Failure | Outcome |
+|---|---|
+| Bag problem, price change, total mismatch | Rollback. 409 with the fresh bag so the storefront can show what changed |
+| Last unit taken by someone else | Rollback. 409 `OUT_OF_STOCK` with the fresh bag |
+| Coupon used up meanwhile | Rollback. 409 `COUPON_EXHAUSTED`; the bag shows the coupon as invalid |
+| Deadlock, serialization failure, lock timeout | Automatic retry up to 3 times, then 503 `CHECKOUT_BUSY` with `Retry-After` |
+| Database connection drops mid-checkout | Postgres rolls back. Client retries with the same key and gets a fresh attempt |
+| Commit succeeded but the response never reached the browser | Client retries with the same key and gets the same order |
+| Two tabs submit at once (same key) | One creates the order; the other waits, then receives the same order |
+| Two tabs submit at once (different keys) | One creates the order; the other finds the bag empty: 422 `BAG_EMPTY` |
+| Email fails after commit | Logged with the order number; order unaffected |
+| Server crashes right after commit | Order exists; email not sent (a resend action can come with the admin phase) |
+| Cleanup job crashes mid-batch | Finished orders committed; the rest picked up next run. Correctness unaffected |
+| Store suspended between bag and checkout | Line becomes `unavailable`; checkout refuses with the fresh bag |
+| Address outside Lagos with same-day delivery | 422 `DELIVERY_METHOD_UNAVAILABLE` |
+| Totals mismatch bug | Deferred trigger fails the commit: 500, logged, nothing stored |
+
+## 14. API
+
+| Method | Path | Body | Success |
+|---|---|---|---|
+| POST | `/checkout` | header `Idempotency-Key`; `{ addressId, expectedTotal }` | 201 order (or the saved response for a repeated key) |
+| GET | `/orders` | `?page&pageSize` | 200 list |
+| GET | `/orders/:orderNumber` | | 200 order |
+| POST | `/orders/:orderNumber/cancel` | | 200 cancelled order |
+| POST | `/orders/:orderNumber/reorder` | | 200 bag plus `notAdded[]` |
+
+Everything else (items, prices, coupon, delivery method, destination) comes from the bag. The storefront's current
+`CheckoutSubmissionPayload` sends items and payment fields. The API rejects those fields (strict body) instead of
+quietly ignoring them, and the storefront switches to this smaller body during integration.
+
+New-address checkout: the storefront saves the address first (`POST /account/addresses`, already built), then checks
+out with its id. One way in, so address validation lives in one place.
+
+Rate limits: `CHECKOUT` (exists, 10 per 10 minutes per account) on `/checkout`; `ACCOUNT_WRITE` on cancel and reorder.
+
+Error codes: `BAG_EMPTY`, `BAG_NEEDS_ATTENTION`, `TOTAL_CHANGED`, `DESTINATION_CHANGED`, `DELIVERY_METHOD_UNAVAILABLE`,
+`OUT_OF_STOCK`, all `COUPON_*` codes, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_REQUIRED`, `CHECKOUT_BUSY`,
+`ORDER_NOT_FOUND`, `ORDER_ALREADY_PAID`.
+
+## 15. Test plan
+
+**Concurrency (real parallel requests against Postgres):**
+- 10 customers check out the last unit at once: exactly 1 order, 9 `OUT_OF_STOCK`, stock never negative.
+- 5 units, 8 customers wanting 1 each: exactly 5 orders.
+- Two multi-store bags locking the same variants in opposite bag order: both finish, no deadlock error.
+- 5 checkouts race for a coupon with `max_uses = 1`: exactly 1 redemption.
+- One customer, once-per-customer code, two parallel checkouts: one succeeds.
+- Same idempotency key sent 5 times at once: 1 order, 5 identical responses.
+- Cancel and `confirmOrderPaid` at the same time: exactly one wins, state consistent.
+
+**Expiry:** hold expired but not cleaned up: stock available to the catalogue, bag and checkout immediately;
+expired coupon reservation stops counting; the cleanup job releases and cancels; job run twice changes nothing;
+`SKIP LOCKED` doesn't block a customer request; reading an expired order expires it.
+
+**Money:** store orders sum to the order (and the deferred trigger rejects a forced mismatch); discount split and VAT
+per store match the bag; an order above ₦21.4 million stores and reads back exactly; `koboFromDb` rejects an unsafe
+value; `expectedTotal` mismatch refused.
+
+**Rules:** bag issues block checkout; same-day delivery outside Lagos refused; address of another customer 404;
+self-purchase flagged and skipped by `confirmOrderPaid` sales counting; snapshots survive product edits and
+deletion; ordered lines leave the bag, others stay.
+
+**Access:** every order endpoint requires sign-in; another customer's order 404 on read, cancel and reorder; no
+store ids, commission or other customers' data in responses.
+
+**Regression:** all 140 existing tests keep passing; bag and catalogue tests gain held-stock cases.
+
+## 16. Open questions for the owner
+
+| # | Question | Recommendation |
+|---|---|---|
+| Q1 | Remove ordered lines from the bag at checkout? | **Yes.** Stops duplicate orders from a second key; "reorder" brings items back if payment lapses |
+| Q2 | Require `expectedTotal` on checkout? | **Yes.** The customer is never charged an amount they didn't see |
+| Q3 | Unit price cap for stores? | **₦50 million per unit** (adjustable setting plus CHECK constraint) |
+| Q4 | `commission_kobo` left empty until the payments phase? | **Yes.** Rate is snapshotted now; amounts are computed with the funding rules later |
+| Q5 | Payment arrives after the hold expired (payments phase) | Re-hold the stock if still available, otherwise refund automatically. Decide in the payments phase |
+| Q6 | Cleanup job inside the API process? | **Yes** for now (advisory lock, no new infrastructure); move to a separate worker if traffic needs it |
+| Q7 | New address at checkout | **Save to the address book first**, then check out with its id |

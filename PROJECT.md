@@ -4,7 +4,7 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-10 (Session 1)
-Current phase: **Phase 1 (bag + wishlist) built, 140 tests. Awaiting owner review before Phase 2 (checkout).**
+Current phase: **Phase 1 accepted (`7beee8e`). Phase 2 (checkout + orders) design proposed in `docs/checkout-and-orders.md`, awaiting review. No Phase 2 code or migrations.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -109,7 +109,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 1. Repository audit, **done**
 2. Architecture and database design, **done, approved**
 3. Backend foundation, **done**
-4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist done (awaiting review)**; next: checkout + orders (Phase 2, needs approval), checkout + orders, seller portal API
+4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist done and accepted**; next: checkout + orders (Phase 2 design under review), checkout + orders, seller portal API
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -136,6 +136,9 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 - 2026-12-10: **Backend plan approved:** marketplace model, accounts required to buy, seller + admin portals, `backend/` folder.
 - 2026-12-10: **Backend foundation built and tested:** Express 5 app, env validation, pino logging with secret redaction, request ids, helmet, CORS (frontend origin + credentials), central error format, health + readiness checks, OpenAPI docs, graceful shutdown, Dockerfile, docker-compose (Postgres, Redis, Mailpit).
 - 2026-12-10: **Database:** Drizzle schema (21 tables), first SQL migration, seed with 13 products / 48 variants under KOVA Studio, admin + demo buyer, delivery rates, coupons. Seed is safe to repeat. ADR 0001 (Drizzle), ADR 0002 (marketplace).
+- 2026-12-12: **Phase 1 accepted** by the owner: migration applied, 140 tests passing on the owner's machine, pushed as `7beee8e`. Local Docker had stopped after a reboot; `systemctl enable docker` set.
+- 2026-12-12: **Phase 2 decisions settled:** BIGINT for every money value in kobo across the order and payment lifecycle (audit and safe-number rules required); 30-minute stock hold, with expiry enforced inside every stock check, not only by cleanup.
+- 2026-12-12: **Phase 2 design proposal** written (`docs/checkout-and-orders.md`): one checkout transaction with fixed lock order (idempotency key, bag, coupon, variants by id); stock held in a new `stock_reservations` table where available = stock minus unexpired active holds; coupon uses counted from redemptions with the same expiry rule under a coupon row lock; idempotency via `idempotency_keys` claim-in-transaction plus bag emptying; per-store `seller_orders` with delivery, discount, VAT, total, commission rate snapshot (amount left for payments phase), self-purchase flag; deferred trigger keeping order totals equal to store-order sums; customer cancel for unpaid orders; in-process cleanup job with advisory lock and SKIP LOCKED; migrations `0004_money_bigint` and `0005_checkout` (not generated). Open questions Q1 to Q7 listed in the doc.
 - 2026-12-11: **Phase 1 approved** with multi-seller requirements; design in `docs/bag-and-wishlist.md`. Reviewer refinements adopted: `price_seen_kobo` written only on line creation and acknowledgement (acknowledge compares the shown price with the live price); quantity limit 10 in code and database; store-owner self-purchases **allowed and flagged** (owner decision; flagging and exclusion from rankings/rewards in Phase 2); coupon funding recorded (`funded_by` PLATFORM/SELLER/SHARED, `seller_id` scope, `platform_share_bps`), payout maths deferred; VAT rate and VAT-on-delivery made settings (`VAT_RATE_BPS`, `VAT_ON_DELIVERY`), provisional until tax review; delivery prices and free-delivery amount stay in `shipping_rates`.
 - 2026-12-11: Migration `0003_bag` approved, `price_seen_kobo` type checked against `product_variants.price_kobo` (both integer), applied.
 - 2026-12-11: **Bag + wishlist built:** grouped by store, delivery once per store with per-store free-delivery threshold, discount split in proportion (store coupons only discount that store), VAT 7.5% on goods after discount per store (0% abroad), line statuses (ok, price_changed, insufficient_stock, sold_out, unavailable), checkout blocked until issues are fixed, coupon preview never redeems, cart row locking for concurrent writes, wishlist per product with unavailable products kept. 35 new tests (31 bag/wishlist, 4 pricing). Live check against seeded catalogue: Monolith ₦345,000 with KOVA10 = ₦338,787.50.
@@ -174,7 +177,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 - Dev-only audit findings (Vitest 3 / drizzle-kit transitive deps); production deps: 0 vulnerabilities. Retry Vitest 4 when its npm install bug is fixed.
 - Admin MFA not built yet (required before production launch).
 - VAT rate and whether delivery carries VAT are provisional settings: confirm with an accountant before launch.
-- Money columns are integer kobo (max about ₦21.4M per value); decide on bigint for order totals before Phase 2.
+- Money columns are still integer kobo (max about ₦21.4M per value); moving all of them to BIGINT is decided and planned in migration `0004_money_bigint` (Phase 2).
 
 ## 12. Technical decisions
 
@@ -202,4 +205,4 @@ Not started. Hosting target not chosen.
 
 ## Next exact task
 
-**Wait for owner review of Phase 1.** Do not start checkout until approved. When approved, Phase 2: checkout + orders: rerun bag checks in one transaction, reserve stock with conditional updates (30-minute hold), reserve coupon redemption, idempotency key, split into `seller_orders` with per-store delivery/discount/VAT (add those columns), flag self-purchases, order history and cancellation, release of expired reservations.
+**Wait for owner review of the Phase 2 design** (`docs/checkout-and-orders.md`), including answers to open questions Q1 to Q7 (bag emptied at checkout, `expectedTotal` required, ₦50M unit-price cap, `commission_kobo` empty until payments, late-payment policy, in-process cleanup job, save-address-first). Do not write Phase 2 code or generate migrations until approved.

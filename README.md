@@ -17,8 +17,8 @@ Approved stores list products, admins review them, and signed-in customers buy t
 | Sign-up, sign-in, sessions, password reset, email verification | API done |
 | Profile, address book, signed-in devices | API done |
 | Catalogue: categories, products, filters, reviews, home | API done |
-| Bag and wishlist (multi-store) | API done, awaiting review |
-| Checkout and orders | Next, after Phase 1 review |
+| Bag and wishlist (multi-store) | API done |
+| Checkout and orders | Design under review ([proposal](docs/checkout-and-orders.md)) |
 | Seller portal, admin portal | Planned |
 | Connect storefront to the API | Planned |
 | Payments (Paystack or Flutterwave) | Last |

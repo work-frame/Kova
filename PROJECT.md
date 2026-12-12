@@ -3,8 +3,8 @@
 **KOVA: Precision Objects for Daily Motion**
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
-Last updated: 2026-12-10 (Session 1)
-Current phase: **Phase 1 accepted (`7beee8e`). Phase 2 (checkout + orders) design proposed in `docs/checkout-and-orders.md`, awaiting review. No Phase 2 code or migrations.**
+Last updated: 2026-12-12
+Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12); implementation not started and not yet authorised. No Phase 2 code or migrations.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -30,15 +30,15 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Frontend | React 19 + TypeScript 5.7 + Vite 6 + Tailwind v4 + React Router 7 + Lenis (Antigravity) | Exists, audited |
 | Runtime | Node.js 22 + TypeScript 5.9 | In use |
 | HTTP | Express 5 + helmet, cors, pino logging | In use |
-| Database | PostgreSQL 16 (21 tables, SQL migrations in backend/drizzle) | In use |
+| Database | PostgreSQL 16 (27 tables, migrations 0000 to 0003 in backend/drizzle) | In use |
 | ORM | Drizzle ORM 0.45 + drizzle-kit 0.31 (Prisma dropped, see ADR 0001) | In use |
 | Validation | Zod 4 (env + requests) | In use |
 | Auth | 15-min JWT + rotating hashed refresh token in HttpOnly SameSite=Strict cookie; sessions table | In use (ADR 0003) |
-| Password hashing | Argon2id | Proposed |
+| Password hashing | Argon2id | In use |
 | Cache / rate limit | Redis: express-rate-limit + rate-limit-redis, login guard, refresh grace | In use |
 | Local dev | docker-compose.yml: Postgres 16, Redis 7, Mailpit | In use |
 | API docs | OpenAPI 3.1 at /api/docs | In use |
-| Tests | Vitest 3 + Supertest against kova_test database | In use (20 passing) |
+| Tests | Vitest 3 + Supertest against kova_test database | In use (140 passing) |
 | Payments | Provider abstraction; Paystack or Flutterwave | Needs approval |
 
 ## 3. Existing frontend architecture
@@ -47,8 +47,8 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 - **Styling:** Tailwind v4 with arbitrary hex classes. Design tokens in `src/index.css`: canvas `#08080a`, surface `#111114` / `#17171b`, ink `#f3f1ea`, muted `#807f78`, accent `#ff3b1d`. Fonts: Anton (display), Onest (body), JetBrains Mono (labels).
 - **Motion:** Lenis smooth scroll in `MainLayout`, a session-once preloader, and `LiquidImage` / `MotionPrimitives` for reveals.
 - **Routing (`src/App.tsx`):** `/`, `/shop`, `/shop/:category`, `/product/:slug`, `/cart`, `/checkout`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/account` (profile, orders, `orders/:orderId`, wishlist, settings), `*` 404. All pages except home load on demand.
-- **State:** React contexts. `AuthContext` (user + recent orders in localStorage), `CartContext` (localStorage `kova_cart_v1`, computes subtotal/shipping/tax/promo client-side), `WishlistContext` (localStorage `kova_wishlist_v1`), `ToastContext`.
-- **Services (`src/services/`):** `apiClient.ts` has `API_BASE_URL` (`VITE_API_BASE_URL`, default `/api/v1`), `USE_MOCK_DATA` flag (`VITE_USE_MOCKS`), `apiRequest<T>()` fetch wrapper and `ServiceError`. Services: `authService`, `productService`, `checkoutService`, `accountService`. **No cart or wishlist service.**
+- **State:** React contexts. `AuthContext`, `CartContext`, `WishlistContext`, `ToastContext`. Until frontend integration they still run on mock data and localStorage; the backend APIs that replace them (auth, account, catalogue, bag, wishlist) are built.
+- **Services (`src/services/`):** `apiClient.ts` has `API_BASE_URL` (`VITE_API_BASE_URL`, default `/api/v1`), `USE_MOCK_DATA` flag (`VITE_USE_MOCKS`), `apiRequest<T>()` fetch wrapper and `ServiceError`. Services: `authService`, `productService`, `checkoutService`, `accountService`. Bag and wishlist services get added in frontend integration, calling the existing `/bag` and `/wishlist` APIs.
 - **Mocks (`src/mocks/`):** `products.ts` (13 products), `categories.ts`, `reviews.ts` (+ testimonials), `orders.ts` (mock user, addresses, orders).
 - **Types (`src/types/`):** `product`, `cart`, `order`, `user`, `api` (`ApiResponse`, `ApiError`).
 - **Admin UI:** none exists.
@@ -60,11 +60,12 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 
 ```text
 backend/src/
-  config/      env.ts (validated at startup), store.ts (VAT, reservation time)
+  config/      env.ts (validated at startup), store.ts (VAT, limits), rateLimits.ts
   db/          schema.ts, client.ts, migrate.ts, seed.ts, reset.ts, errors.ts
-  middleware/  errorHandler (one ApiError shape: code, message, status, fieldErrors)
-  modules/     health (done); auth, account, catalog, cart, wishlist, checkout, orders, seller, admin (next)
-  shared/      logger, errors, money (kobo), http (Zod validate), redis
+  middleware/  errorHandler, auth, csrf, rateLimit
+  modules/     health, auth, account, catalogue, bag (bag + wishlist): done
+               checkout + orders (Phase 2, design under review); seller, admin, payments: later
+  shared/      logger, errors, money (kobo), http (Zod validate), redis, crypto, mailer, audit, rateLimit
   docs/        openapi.ts
 ```
 
@@ -72,36 +73,38 @@ Rules: totals, prices, stock and VAT are computed only on the server. Money in k
 
 ## 5. Database design
 
-Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 tables. Constraints in Postgres: stock >= 0, price > 0, order total adds up, line total = price x qty, one default address, rating 1-5, unique SKU, NULLS NOT DISTINCT variant combos.
+Done: see `docs/database-design.md` (ER diagram + reason for every table). 27 tables. Constraints in Postgres: stock >= 0, price > 0, order total adds up, line total = price x qty, one default address, rating 1-5, unique SKU, NULLS NOT DISTINCT variant combos.
 
-## 6. API modules (planned)
+## 6. API modules
 
-| Module | Key endpoints |
-|---|---|
-| Auth | register, login, logout, refresh, me, verify-email, forgot/reset/change password |
-| Products | list (search, category, price, stock, rating, sort, paginate), detail, featured, best sellers, related |
-| Categories | list, detail |
-| Cart | get, add, update qty, remove, clear, server-side totals |
-| Wishlist | get, add, remove, check |
-| Orders | checkout, list, detail, cancel |
-| Payments | initialize, verify, webhook |
-| Account | profile, password, addresses |
-| Admin | products, categories, inventory, orders, customers, stats |
+| Module | Key endpoints | Status |
+|---|---|---|
+| Auth | register, login, logout, logout-all, refresh, me, verify-email, forgot/reset password | Built |
+| Account | profile, change password, sessions, addresses | Built |
+| Catalogue | categories, products (search, filters, sort, paginate), filters, detail, related, reviews, home | Built |
+| Bag | get, add, update qty, remove, clear, delivery, coupon preview, acknowledge prices (server-side totals per store) | Built |
+| Wishlist | get, add, remove | Built |
+| Checkout + orders | checkout, list, detail, cancel, reorder | Phase 2, design approved; not built |
+| Seller portal | store application, products, stock, own orders | Planned |
+| Admin | stores, products, orders, customers, coupons, delivery rates, outbox, stats | Planned |
+| Payments | initialize, verify, webhook, refunds | Last phase |
 
 ## 7. Frontend/backend integration status
 
-| Feature | Today | Integrated |
-|---|---|---|
-| Auth (login, register, reset) | `authService` mock, fake token `mock-frontend-session-placeholder`, demo user | No |
-| Product listing, filters, search | `productService` filters `MOCK_PRODUCTS` in the browser | No |
-| Product details, reviews, related | `productService` mock | No |
-| Cart | `CartContext` + localStorage only, totals computed client-side | No |
-| Wishlist | `WishlistContext` + localStorage only | No |
-| Checkout / promo codes | `checkoutService` mock | No |
-| Payment | Method picker only (Card / Bank Transfer / USSD); provider pending | No |
-| Account profile, addresses | `accountService` mock | No |
-| Order history / detail | `accountService` mock (`MOCK_ORDERS`) | No |
-| Newsletter | `accountService.subscribeNewsletter` mock | No |
+| Feature | Storefront today | Backend API | Connected |
+|---|---|---|---|
+| Auth (login, register, reset) | `authService` mock, demo user | Built | No |
+| Product listing, filters, search | `productService` filters mock data | Built | No |
+| Product details, reviews, related | `productService` mock | Built | No |
+| Bag | `CartContext` + localStorage | Built (server-side totals per store) | No |
+| Wishlist | `WishlistContext` + localStorage | Built (per account) | No |
+| Checkout / promo codes | `checkoutService` mock | Coupon preview built; checkout in Phase 2 | No |
+| Payment | Method picker only | Last phase | No |
+| Account profile, addresses | `accountService` mock | Built | No |
+| Order history / detail | `accountService` mock | Phase 2 | No |
+| Newsletter | `accountService.subscribeNewsletter` mock | Table exists, endpoint not built | No |
+
+Connecting the storefront to the built APIs is phase 5.
 
 ## 8. Development phases
 
@@ -109,7 +112,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 1. Repository audit, **done**
 2. Architecture and database design, **done, approved**
 3. Backend foundation, **done**
-4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist done and accepted**; next: checkout + orders (Phase 2 design under review), checkout + orders, seller portal API
+4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist (Phase 1) done and accepted**; **checkout + orders (Phase 2) design approved, implementation waiting for authorisation**; then seller portal API
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -135,12 +138,17 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 - 2026-12-10: **Naming:** "Bag" used everywhere; route renamed `/bag` (`/cart` redirects).
 - 2026-12-10: **Backend plan approved:** marketplace model, accounts required to buy, seller + admin portals, `backend/` folder.
 - 2026-12-10: **Backend foundation built and tested:** Express 5 app, env validation, pino logging with secret redaction, request ids, helmet, CORS (frontend origin + credentials), central error format, health + readiness checks, OpenAPI docs, graceful shutdown, Dockerfile, docker-compose (Postgres, Redis, Mailpit).
-- 2026-12-10: **Database:** Drizzle schema (21 tables), first SQL migration, seed with 13 products / 48 variants under KOVA Studio, admin + demo buyer, delivery rates, coupons. Seed is safe to repeat. ADR 0001 (Drizzle), ADR 0002 (marketplace).
+- 2026-12-10: **Database:** Drizzle schema (21 tables at that point; 27 now: migration 0001 added `sessions`, `audit_events`, `idempotency_keys`, `coupon_redemptions`, `payments` and `webhook_events`; 0002 and 0003 added columns only), first SQL migration, seed with 13 products / 48 variants under KOVA Studio, admin + demo buyer, delivery rates, coupons. Seed is safe to repeat. ADR 0001 (Drizzle), ADR 0002 (marketplace).
 - 2026-12-12: **Phase 1 accepted** by the owner: migration applied, 140 tests passing on the owner's machine, pushed as `7beee8e`. Local Docker had stopped after a reboot; `systemctl enable docker` set.
 - 2026-12-12: **Phase 2 decisions settled:** BIGINT for every money value in kobo across the order and payment lifecycle (audit and safe-number rules required); 30-minute stock hold, with expiry enforced inside every stock check, not only by cleanup.
 - 2026-12-12: **Phase 2 design proposal** written (`docs/checkout-and-orders.md`): one checkout transaction with fixed lock order (idempotency key, bag, coupon, variants by id); stock held in a new `stock_reservations` table where available = stock minus unexpired active holds; coupon uses counted from redemptions with the same expiry rule under a coupon row lock; idempotency via `idempotency_keys` claim-in-transaction plus bag emptying; per-store `seller_orders` with delivery, discount, VAT, total, commission rate snapshot (amount left for payments phase), self-purchase flag; deferred trigger keeping order totals equal to store-order sums; customer cancel for unpaid orders; in-process cleanup job with advisory lock and SKIP LOCKED; migrations `0004_money_bigint` and `0005_checkout` (not generated). Open questions Q1 to Q7 listed in the doc.
 - 2026-12-12: **Reviewer feedback on the summary:** wants the full document before approval. Preliminary answers: Q1 yes (only after order creation), Q2 yes (return updated breakdown), Q3 ₦50M configurable, Q4 commission left empty, Q5 deferred but required before payment integration, Q6 in-process with distributed coordination, Q7 save address only with consent. Concern raised: email can't be inside a DB transaction. **Revision 2** of the proposal adds a transactional outbox (`outbox_events`, at-least-once delivery, back-off, FAILED after 8), a transaction-boundaries table, transaction-scoped advisory lock plus SKIP LOCKED for multi-instance cleanup, inline address with `saveAddress` consent, configurable unit-price cap with ₦1bn DB ceiling.
 - 2026-12-12: **Revision 2.1** (before the reviewer's full read): failed outbox events alert via `/health/ready` counts, audit events, error logs and a daily owner email; `outbox:list` and `outbox:retry` scripts until the admin screens exist; duplicate-email crash window stated as unremovable in the database, reduced by `Message-ID` and provider idempotency keys (added to the deployment checklist). Pushed docs `cca61fd` was revision 2.
+- 2026-12-12: **Phase 2 design revision 7 APPROVED** by the owner after independent review. Approval covers the design only: Phase 2 is not implemented, not complete and not production-ready. Mandatory implementation gates recorded: G1 payment confirmation racing checkout on the same variants (before any payment feature); G2 service-level concurrency tests; G3 HTTP/SMTP cancellation in the real adapters; G4 outbox pause/resume and lease expiry against the real worker; G5 full checkout integration suite plus all existing tests; G6 BIGINT migration and money conversion verification. Phase 2 complete only when G2, G5, G6 pass (G1, G3, G4 before the features they guard).
+- 2026-12-12: **Reviewer findings on revision 6 (Phase 2 not approved):** opposite-direction moves between orders were claimed deadlock-free but untested; this file still said revision 4 under pending tasks. **Revision 7** (documentation only, not committed): two-session test on a throwaway PostgreSQL 16 database with a test-only pause between lock acquisitions. Lowest-id-first: both moves committed, 4 of 4 runs, 0 errors; control (old order first): deadlock detected, one rolled back, data consistent. Money moves: deadlock without the lock-orders-first rule (safe rollback), clean sequential completion with it. No inconsistent state committed in any run. Payment-confirmation race, service-level tests, HTTP/SMTP abort, pause timing, full checkout and BIGINT conversion remain unverified.
+- 2026-12-12: **Reviewer findings on revision 5 (Phase 2 not approved):** (1) checkout priced the bag before locking variants, and store/product status wasn't locked; (2) the totals trigger allowed write skew between concurrent transactions; (3) expiry compared with `now()`, the transaction start time. All three reproduced on a throwaway PostgreSQL 16 database before fixing. **Revision 6** (documentation only, not committed): checkout identifies rows, locks delivery rate (share), stores and products (share), variants (update), reads a `clock_timestamp()` cutoff, then builds the final bag; global lock order table for checkout, payment confirmation, cancel/expiry and admin edits; `variant_available(variant, at)` and coupon live uses take the cutoff; dispatcher locks affected orders `FOR NO KEY UPDATE` lowest id first; retry wrapper covers COMMIT; section 18 records the reproductions and fixes (expired hold counted 0 vs 1, coupon 1 vs 0, write skew 0 store orders vs rejected, price ₦200,000 vs ₦250,000 after locks, archive waited for checkout).
+- 2026-12-12: **Reviewer findings on revision 4 (Phase 2 not approved):** lock-clause order, outbox lease guarantee overstated, overdue monitoring counted scheduled retries, trigger dispatcher and CREATE statements missing, two stale history figures here. **Revision 5** (documentation only, not committed): `LIMIT` before `FOR UPDATE SKIP LOCKED` (PostgreSQL 16 accepts both orders, checked; changed for readability); lease table of what is and isn't guaranteed (claims exclusive, sends at least once, overlapping sends possible after a pause); `AbortController` cancellation, lease-loss handling, no heartbeat (with reason), provider idempotency keys required unless the owner records an exception; `outboxMaxOverdueMinutes` counted from due time or lease expiry only; `trg_check_order_money` dispatcher and three `CREATE CONSTRAINT TRIGGER` statements; section 18 records a run of the document's SQL on a throwaway PostgreSQL 16 database, which also found and fixed a bug in `check_order_money` (row compared with a multi-column subquery). Catalogue milestone count (105 = whole suite) and table count history clarified.
+- 2026-12-12: **Reviewer findings on revision 3 (Phase 2 not approved):** outbox batch could outlive its leases; crashes could bypass the attempt limit; lease constraint too loose; stalled cleanup not alerted; deferred trigger unspecified; PROJECT.md stale. **Revision 4:** batch of 5 sent in parallel, one batch at a time, lease safety rule checked at startup and before each send; expired leases at the attempt limit become `FAILED` (logged, audited, monitored); strict two-way lease constraint; `/health/ops` 503 when an unpaid order is 10 minutes past expiry and untidied; full `check_order_money` function and trigger events on orders, seller_orders, order_items; this file corrected (stale cart/wishlist, testing and decision sections).
 - 2026-12-12: **Reviewer findings on 2.1 (Phase 2 not approved):** idempotency 24 h expiry conflicted with the permanent unique key on orders; outbox held a transaction open while sending; alerts relied on email; stock reservations inserted before the order they reference. **Revision 3** fixes all four: checkout keys permanent (`expires_at` NULL enforced by CHECK, `order_id` link, retries return the order as it is now); outbox claim-and-lease (claim and commit, send with no transaction, record with lease-owner fencing, 2 min lease, recovery of expired leases, attempts counted at claim); mandatory external uptime monitor on token-protected `/health/ops` (503 on failed or stuck events), `/health/ready` unchanged; checkout split into a check phase (locks, no writes) and a write phase (order, store orders, items, then holds and redemption). Advisory lock dropped in favour of per-order `SKIP LOCKED` claims.
 - 2026-12-11: **Phase 1 approved** with multi-seller requirements; design in `docs/bag-and-wishlist.md`. Reviewer refinements adopted: `price_seen_kobo` written only on line creation and acknowledgement (acknowledge compares the shown price with the live price); quantity limit 10 in code and database; store-owner self-purchases **allowed and flagged** (owner decision; flagging and exclusion from rankings/rewards in Phase 2); coupon funding recorded (`funded_by` PLATFORM/SELLER/SHARED, `seller_id` scope, `platform_share_bps`), payout maths deferred; VAT rate and VAT-on-delivery made settings (`VAT_RATE_BPS`, `VAT_ON_DELIVERY`), provisional until tax review; delivery prices and free-delivery amount stay in `shipping_rates`.
 - 2026-12-11: Migration `0003_bag` approved, `price_seen_kobo` type checked against `product_variants.price_kobo` (both integer), applied.
@@ -154,7 +162,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 
 **Backend verified (Phase 1 bag + wishlist):** 140 tests pass, build OK. Covers multiple stores in one bag, add/update/remove, stock and sold-out, price changes and acknowledgement, coupon preview and every invalid-coupon reason, VAT and delivery maths, unauthorised access, duplicate wishlist entries, store isolation, concurrent adds.
 
-**Backend verified (catalogue phase):** 105 tests pass, build OK, seed re-runnable, live API checked against the real 13-product catalogue.
+**Backend verified (catalogue phase):** 105 tests pass in the whole suite at that milestone (85 earlier + 20 new catalogue tests), build OK, seed re-runnable, live API checked against the real 13-product catalogue.
 
 **Backend verified (auth phase):** 85 tests pass: auth (18), sessions incl. concurrent refresh, theft detection, CSRF, revocation, limits (19), rate limits incl. no-lockout and attack signal (10), account incl. mass assignment and IDOR (14), schema incl. duplicate payment/webhook/idempotency rules (16), health (8).
 
@@ -166,16 +174,15 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 
 ## 10. Pending tasks
 
-- You review the restyled pages in your own browser (`npm run dev`), especially checkout and the account area.
-- Decide whether the frontend needs anything else before backend work (see open items below).
-- Connect GitHub to Claude so changes can be pushed directly instead of by patch file.
+- Owner's go-ahead to start Phase 2 implementation (design revision 7 is approved; no code until authorised).
+- Phase 2 mandatory test gates G1 to G6 (`docs/checkout-and-orders.md`, top of file) once implementation starts.
+- Real product photos (see known gaps).
+- Owner decisions still open (section 12).
 
 ## 11. Known bugs / gaps
 
-- No cart or wishlist service: both live only in localStorage until the backend exists.
+- Storefront not connected to the backend yet (phase 5): bag, wishlist, auth and catalogue in the browser still use mock data and localStorage, although the APIs exist.
 - **Product photos needed:** Solstice Overcoat, Datum Workstation Folio, Long-Haul Flight Kit (no photo at all). Colourway photos missing for: Transit sling (Deep Moss), Archive rolltop (Storm Slate), Aero shell (Deep Moss, Warm Clay), Solstice (Signal Ochre), Atelier lamp (Matte Graphite), Datum (Charcoal), Field timepiece (Raw Titanium), Flight kit (Terracotta). Their photos are scene shots or multi-item shots, so recolouring is not reliable. Needs product photography per colour.
-- Wishlist is stored per browser, not per member, until the backend exists.
-- Cart totals, shipping and tax are computed in the browser. The backend must recompute them (brief rule).
 - No lint script (ESLint not set up).
 - Dev-only audit findings (Vitest 3 / drizzle-kit transitive deps); production deps: 0 vulnerabilities. Retry Vitest 4 when its npm install bug is fixed.
 - Admin MFA not built yet (required before production launch).
@@ -184,28 +191,46 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 21 ta
 
 ## 12. Technical decisions
 
-Open decisions needing your approval:
+**Settled** (details in `docs/adr/` and the docs folder):
 
-1. **Payment provider:** Paystack vs Flutterwave. Market decided: Nigeria, priced in NGN, with worldwide shipping (international customers pay by card in NGN).
-2. **Guest carts:** proposal is a guest cart keyed by an httpOnly cookie ID, merged into the user cart on login.
-3. **Token storage:** access token in memory, refresh token in an httpOnly Secure SameSite cookie, rotated on every refresh with reuse detection.
-4. **Prisma vs alternatives:** default Prisma unless the audit shows a reason not to.
-5. **Admin UI:** build inside the existing frontend or as a separate app, decided after checking what exists.
-6. **Shipping rules:** zone-based placeholder rates in place (see completed tasks); confirm real courier contracts and prices.
-7. **Email provider** for verification and password reset (Resend, Mailgun, SMTP).
+| Decision | Outcome |
+|---|---|
+| ORM | Drizzle (ADR 0001; Prisma's engine download is blocked here) |
+| Marketplace model | Multi-vendor with seller and admin portals (ADR 0002); sellers kept |
+| Accounts | Buying requires an account; no guest checkout or guest bag |
+| Token storage and sessions | 15-min access token in memory, rotating hashed refresh token in an HttpOnly SameSite=Strict cookie, sessions table (ADR 0003) |
+| Rate limiting | Redis-backed, one config file; no account-wide lockout (ADR 0003) |
+| Bag | Grouped by store, delivery once per store, VAT per store, coupon preview only (`docs/bag-and-wishlist.md`) |
+| Self-purchases | Allowed and flagged, excluded from rankings and rewards |
+| Coupon funding | Recorded (PLATFORM, SELLER, SHARED); payout maths deferred to payments |
+| Money size | BIGINT kobo everywhere in orders and payments (Phase 2 migration) |
+| Stock hold | 30 minutes, expiry enforced in every stock check |
+| Checkout and orders design | Revision 7 approved 2026-12-12, including answers Q1 to Q7 (`docs/checkout-and-orders.md` section 16) |
 
-ADRs will live in `docs/adr/`.
+**Open** (need the owner):
+
+1. **Payment provider:** Paystack vs Flutterwave.
+2. **Late payment after a hold expired:** must be designed and approved before payment integration (Q5).
+3. **Admin UI:** inside the existing frontend or a separate app.
+4. **Delivery prices:** placeholder rates in `shipping_rates`; real courier prices needed.
+5. **Email provider** for production: must support per-request idempotency keys and timeouts (or an explicit, recorded owner exception accepting duplicate emails).
+6. **External uptime monitor** service and alert channel (required before launch).
+7. **VAT:** rate and whether delivery carries VAT, to be confirmed with an accountant.
+8. **Hosting target.**
 
 ## 13. Testing status
 
-No tests yet. Backend not started.
+140 backend tests in 9 files, all passing on the owner's machine (2026-12-12): health (8), database rules (16),
+auth (18), sessions (19), rate limits (10), account (14), catalogue (20), bag and wishlist (31), pricing maths (4).
+Integration tests run against a separate `kova_test` database and Redis database 15. Frontend: type check and build
+pass; no automated frontend tests yet. Phase 2 test plan: `docs/checkout-and-orders.md` section 15.
 
 ## 14. Deployment status
 
-Not started. Hosting target not chosen.
+Not started. Hosting target not chosen. Checklist so far: external uptime monitor on `/health/ops`, restricted production database role, admin MFA, email provider, VAT review (see `docs/checkout-and-orders.md` section 17).
 
 ---
 
 ## Next exact task
 
-**Wait for the reviewer's review of `docs/checkout-and-orders.md` revision 3 and final owner approval.** Do not write Phase 2 code or generate migrations until approved.
+**Wait for the owner's instruction to start Phase 2 implementation.** The design (`docs/checkout-and-orders.md`, revision 7) is approved; implementation is not yet authorised. When it is, start with migration `0004_money_bigint` (gate G6), then `0005_checkout`, then the checkout service, and work through gates G1 to G6. Revisions 5 to 7 and this approval record are not committed or pushed (owner instruction); commit only when asked.

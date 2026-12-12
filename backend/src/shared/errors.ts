@@ -13,6 +13,13 @@ export class AppError extends Error {
     this.name = 'AppError';
   }
 
+  /** Extra response fields (e.g. the fresh bag when checkout refuses). Added to the error body as-is. */
+  extra?: Record<string, unknown>;
+  with(extra: Record<string, unknown>) {
+    this.extra = { ...(this.extra ?? {}), ...extra };
+    return this;
+  }
+
   static badRequest(message: string, fieldErrors?: Record<string, string>) {
     return new AppError(400, 'BAD_REQUEST', message, fieldErrors);
   }

@@ -59,7 +59,7 @@ function filters(q: ListProductsQuery): SQL[] {
       db.select({ x: sql`1` }).from(s.productVariants).where(and(
         eq(s.productVariants.productId, s.products.id),
         eq(s.productVariants.isActive, true),
-        sql`${s.productVariants.stock} > 0`,
+        sql`variant_available(${s.productVariants.id}, statement_timestamp()) > 0`,
       )),
     ));
   }
@@ -242,7 +242,8 @@ export async function loadProducts(ids: string[]) {
       .where(inArray(s.products.id, ids)),
     db.select().from(s.productColors).where(inArray(s.productColors.productId, ids)).orderBy(asc(s.productColors.sortOrder)),
     db.select().from(s.productSizes).where(inArray(s.productSizes.productId, ids)).orderBy(asc(s.productSizes.sortOrder)),
-    db.select().from(s.productVariants)
+    db.select({ v: s.productVariants, available: sql<number>`variant_available(${s.productVariants.id}, statement_timestamp())` })
+      .from(s.productVariants)
       .where(and(inArray(s.productVariants.productId, ids), eq(s.productVariants.isActive, true)))
       .orderBy(asc(s.productVariants.priceKobo), asc(s.productVariants.sku)),
     db.select().from(s.productImages).where(inArray(s.productImages.productId, ids))
@@ -254,7 +255,9 @@ export async function loadProducts(ids: string[]) {
     for (const r of rows) m.set(r.productId, [...(m.get(r.productId) ?? []), r]);
     return m;
   };
-  const byColours = group(colours), bySizes = group(sizes), byVariants = group(variants), byImages = group(images);
+  // Stock shown to shoppers is what's available now: stock minus unexpired holds (design section 4)
+  const variantRows = variants.map(({ v, available }) => ({ ...v, stock: Math.max(0, available) }));
+  const byColours = group(colours), bySizes = group(sizes), byVariants = group(variantRows), byImages = group(images);
 
   const shaped = products.map(({ p, categorySlug, categoryName, sellerName, sellerSlug }) => {
     const pColours = byColours.get(p.id) ?? [];

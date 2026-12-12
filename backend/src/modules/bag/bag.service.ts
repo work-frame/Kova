@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../../db/client.js';
 import * as s from '../../db/schema.js';
 import { STORE } from '../../config/store.js';
@@ -14,7 +14,19 @@ import { allocate, couponDiscount, deliveryFor, isDomestic, vatFor, vatLabel } f
  */
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Exec = typeof db | Tx;
+export type Exec = typeof db | Tx;
+
+/**
+ * The database's idea of "now" for one read. Read paths use statement_timestamp(); checkout passes its own
+ * clock_timestamp() cutoff taken after its locks (design section 2). Never the transaction-start now().
+ */
+export async function dbNow(exec: Exec, fn: 'statement_timestamp' | 'clock_timestamp' = 'statement_timestamp'): Promise<Date> {
+  const { rows } = await exec.execute(fn === 'clock_timestamp' ? sql`SELECT clock_timestamp() AS t` : sql`SELECT statement_timestamp() AS t`);
+  return new Date(rows[0].t as string | Date);
+}
+
+/** Units available to sell at `at`: stock minus unexpired active holds (SQL function from migration 0005). */
+export const availableAt = (at: Date) => sql<number>`variant_available(${s.productVariants.id}, ${at.toISOString()}::timestamptz)`;
 
 export type LineStatus = 'ok' | 'price_changed' | 'insufficient_stock' | 'sold_out' | 'unavailable';
 const PURCHASABLE: LineStatus[] = ['ok', 'price_changed', 'insufficient_stock'];
@@ -35,10 +47,10 @@ async function cartFor(exec: Exec, userId: string, lock = false) {
 }
 
 /** Variant with everything needed to decide whether it can be bought. */
-async function variantInfo(exec: Exec, variantId: string) {
+async function variantInfo(exec: Exec, variantId: string, at: Date) {
   const [v] = await exec
     .select({
-      id: s.productVariants.id, priceKobo: s.productVariants.priceKobo, stock: s.productVariants.stock,
+      id: s.productVariants.id, priceKobo: s.productVariants.priceKobo, available: availableAt(at),
       isActive: s.productVariants.isActive, productStatus: s.products.status, sellerStatus: s.sellers.status,
     })
     .from(s.productVariants)
@@ -55,12 +67,12 @@ const onSale = (v: { isActive: boolean; productStatus: string; sellerStatus: str
 // Reading the bag
 // ---------------------------------------------------------------------------
 
-async function loadLines(cartId: string) {
-  const rows = await db
+export async function loadLines(exec: Exec, cartId: string, at: Date) {
+  const rows = await exec
     .select({
       itemId: s.cartItems.id, quantity: s.cartItems.quantity, priceSeenKobo: s.cartItems.priceSeenKobo,
       variantId: s.productVariants.id, sku: s.productVariants.sku, priceKobo: s.productVariants.priceKobo,
-      compareAtKobo: s.productVariants.compareAtKobo, stock: s.productVariants.stock, variantActive: s.productVariants.isActive,
+      compareAtKobo: s.productVariants.compareAtKobo, available: availableAt(at), variantActive: s.productVariants.isActive,
       colorId: s.productVariants.colorId,
       productId: s.products.id, slug: s.products.slug, name: s.products.name, productStatus: s.products.status,
       categoryName: s.categories.name,
@@ -80,7 +92,7 @@ async function loadLines(cartId: string) {
 
   const productIds = [...new Set(rows.map((r) => r.productId))];
   const images = productIds.length
-    ? await db.select().from(s.productImages).where(inArray(s.productImages.productId, productIds))
+    ? await exec.select().from(s.productImages).where(inArray(s.productImages.productId, productIds))
         .orderBy(asc(s.productImages.sortOrder), asc(s.productImages.id))
     : [];
   const imageFor = (productId: string, colorId: string | null) =>
@@ -92,13 +104,14 @@ async function loadLines(cartId: string) {
 type CouponCheck =
   | { ok: true; coupon: typeof s.coupons.$inferSelect; discountKobo: number; eligibleSubtotalKobo: number }
   | { ok: false; code: string; message: string; coupon?: typeof s.coupons.$inferSelect };
+export type { CouponCheck };
 
 /**
  * Preview a coupon against the bag. Reads only: never writes coupon_redemptions or used_count.
  * `groupSubtotals` is store id → purchasable subtotal (kobo).
  */
-export async function checkCoupon(code: string, userId: string, groupSubtotals: Map<string, number>, now = new Date()): Promise<CouponCheck> {
-  const [coupon] = await db.select().from(s.coupons).where(eq(s.coupons.code, code.toUpperCase()));
+export async function checkCoupon(exec: Exec, code: string, userId: string, groupSubtotals: Map<string, number>, now: Date): Promise<CouponCheck> {
+  const [coupon] = await exec.select().from(s.coupons).where(eq(s.coupons.code, code.toUpperCase()));
   if (!coupon) return { ok: false, code: 'COUPON_NOT_FOUND', message: 'This code is not valid.' };
   const fail = (c: string, message: string): CouponCheck => ({ ok: false, code: c, message, coupon });
   if (!coupon.isActive) return fail('COUPON_INACTIVE', 'This code is no longer active.');
@@ -108,22 +121,26 @@ export async function checkCoupon(code: string, userId: string, groupSubtotals: 
   const eligible = coupon.sellerId ? groupSubtotals.get(coupon.sellerId) ?? 0
     : [...groupSubtotals.values()].reduce((a, b) => a + b, 0);
   if (coupon.sellerId && eligible === 0) {
-    const [store] = await db.select({ name: s.sellers.storeName }).from(s.sellers).where(eq(s.sellers.id, coupon.sellerId));
+    const [store] = await exec.select({ name: s.sellers.storeName }).from(s.sellers).where(eq(s.sellers.id, coupon.sellerId));
     return fail('COUPON_NOT_APPLICABLE', `This code only works on items from ${store?.name ?? 'one store'}.`);
   }
   if (coupon.minSubtotalKobo && eligible < coupon.minSubtotalKobo) {
     return fail('COUPON_MIN_SUBTOTAL', `Spend at least ₦${toNaira(coupon.minSubtotalKobo).toLocaleString('en-NG')} to use this code.`);
   }
 
-  // Uses already taken by checkouts (reserved or confirmed). Phase 2 reserves inside the checkout transaction.
+  // Live uses at `now`: confirmed, or reserved and not yet expired (design section 5). An expired
+  // reservation stops counting at its expiry time, whether or not the cleanup job has run.
   const taken = sql<number>`count(*)::int`;
-  const live = inArray(s.couponRedemptions.status, ['RESERVED', 'CONFIRMED']);
+  const live = or(
+    eq(s.couponRedemptions.status, 'CONFIRMED'),
+    and(eq(s.couponRedemptions.status, 'RESERVED'), or(isNull(s.couponRedemptions.expiresAt), gt(s.couponRedemptions.expiresAt, now))),
+  );
   if (coupon.maxUses !== null) {
-    const [{ n }] = await db.select({ n: taken }).from(s.couponRedemptions).where(and(eq(s.couponRedemptions.couponId, coupon.id), live));
+    const [{ n }] = await exec.select({ n: taken }).from(s.couponRedemptions).where(and(eq(s.couponRedemptions.couponId, coupon.id), live));
     if (Math.max(n, coupon.usedCount) >= coupon.maxUses) return fail('COUPON_EXHAUSTED', 'This code has been fully used.');
   }
   if (coupon.maxUsesPerUser !== null) {
-    const [{ n }] = await db.select({ n: taken }).from(s.couponRedemptions)
+    const [{ n }] = await exec.select({ n: taken }).from(s.couponRedemptions)
       .where(and(eq(s.couponRedemptions.couponId, coupon.id), eq(s.couponRedemptions.userId, userId), live));
     if (n >= coupon.maxUsesPerUser) return fail('COUPON_ALREADY_USED', 'You have already used this code.');
   }
@@ -131,11 +148,17 @@ export async function checkCoupon(code: string, userId: string, groupSubtotals: 
 }
 
 export async function getBag(userId: string) {
-  const cart = await cartFor(db, userId);
-  const [lines, rates] = await Promise.all([
-    loadLines(cart.id),
-    db.select().from(s.shippingRates).where(eq(s.shippingRates.isActive, true)).orderBy(asc(s.shippingRates.sortOrder)),
-  ]);
+  return (await computeBag(db, userId, await dbNow(db))).view;
+}
+
+/**
+ * The whole bag calculation, on any connection or transaction, at time `at`. Checkout calls this inside its
+ * transaction after taking its locks (design section 2, step 6) and builds the order from `internal`.
+ */
+export async function computeBag(exec: Exec, userId: string, at: Date) {
+  const cart = await cartFor(exec, userId);
+  const lines = await loadLines(exec, cart.id, at);
+  const rates = await exec.select().from(s.shippingRates).where(eq(s.shippingRates.isActive, true)).orderBy(asc(s.shippingRates.sortOrder));
 
   const country = cart.destinationCountry;
   const zone = isDomestic(country) ? 'DOMESTIC' : 'INTERNATIONAL';
@@ -147,8 +170,8 @@ export async function getBag(userId: string) {
     const available = l.variantActive && l.productStatus === 'ACTIVE' && l.sellerStatus === 'APPROVED';
     const priceChanged = l.priceSeenKobo !== null && l.priceSeenKobo !== l.priceKobo;
     const status: LineStatus = !available ? 'unavailable'
-      : l.stock <= 0 ? 'sold_out'
-      : l.stock < l.quantity ? 'insufficient_stock'
+      : l.available <= 0 ? 'sold_out'
+      : l.available < l.quantity ? 'insufficient_stock'
       : priceChanged ? 'price_changed'
       : 'ok';
     return {
@@ -171,7 +194,7 @@ export async function getBag(userId: string) {
         ...(priceChanged ? { previousUnitPrice: toNaira(l.priceSeenKobo!) } : {}),
         quantity: l.quantity,
         // Same cap as the public catalogue: exact stock is never exposed
-        maxStock: available ? Math.max(0, Math.min(l.stock, STORE.maxQtyPerLine)) : 0,
+        maxStock: available ? Math.max(0, Math.min(l.available, STORE.maxQtyPerLine)) : 0,
         lineTotal: toNaira(l.priceKobo * l.quantity),
         status,
         ...(l.sellerUserId === userId ? { ownStore: true } : {}),
@@ -193,8 +216,10 @@ export async function getBag(userId: string) {
   // ---- coupon (preview)
   let coupon = null as null | Record<string, unknown>;
   let shares = new Map<string, number>();
+  let couponCheck: CouponCheck | null = null;
   if (cart.couponCode) {
-    const check = await checkCoupon(cart.couponCode, userId, subtotals);
+    const check = await checkCoupon(exec, cart.couponCode, userId, subtotals, at);
+    couponCheck = check;
     if (check.ok) {
       shares = check.coupon.sellerId
         ? new Map([[check.coupon.sellerId, check.discountKobo]])
@@ -231,7 +256,7 @@ export async function getBag(userId: string) {
         vat: toNaira(vat),
         total: toNaira(subtotal - discount + shipping + vat),
       },
-      k: { subtotal, discount, shipping, vat },
+      k: { sellerId, subtotal, discount, shipping, vat, total: subtotal - discount + shipping + vat },
     };
   });
 
@@ -259,7 +284,7 @@ export async function getBag(userId: string) {
   }
   const single = groups.length === 1 ? groups[0].view : undefined;
 
-  return {
+  const view = {
     items: items.map((it) => it.view),
     groups: groups.map((g) => g.view),
     destination: { country, isInternational: zone === 'INTERNATIONAL' },
@@ -282,6 +307,16 @@ export async function getBag(userId: string) {
     issues,
     canCheckout: items.length > 0 && !!method && items.every((it) => it.status === 'ok' && !it.priceChanged),
   };
+  return {
+    view,
+    /** Kobo values and rows for checkout; never sent to the browser */
+    internal: {
+      cart, method, country, couponCheck,
+      lines: items.map((it) => ({ ...it.l, status: it.status, priceChanged: it.priceChanged })),
+      groups: groups.map((g) => g.k),
+      totals: { subtotal, discount, shipping, vat, total: subtotal - discount + shipping + vat },
+    },
+  };
 }
 
 const rateView = (r: typeof s.shippingRates.$inferSelect) => ({
@@ -298,7 +333,7 @@ const rateView = (r: typeof s.shippingRates.$inferSelect) => ({
 export async function addItem(userId: string, variantId: string, quantity: number) {
   await db.transaction(async (tx) => {
     const cart = await cartFor(tx, userId, true);
-    const v = await variantInfo(tx, variantId);
+    const v = await variantInfo(tx, variantId, await dbNow(tx));
     if (!v || !onSale(v)) throw err(404, 'ITEM_NOT_AVAILABLE', 'This item is not available.');
 
     const [line] = await tx.select().from(s.cartItems)
@@ -308,8 +343,8 @@ export async function addItem(userId: string, variantId: string, quantity: numbe
     const inBag = already ? ` You already have ${already} in your bag.` : '';
 
     if (wanted > STORE.maxQtyPerLine) throw err(422, 'QUANTITY_LIMIT', `You can have up to ${STORE.maxQtyPerLine} of this item.${inBag}`, 'quantity');
-    if (v.stock <= 0) throw err(409, 'SOLD_OUT', 'This item is sold out.', 'quantity');
-    if (wanted > v.stock) throw err(409, 'INSUFFICIENT_STOCK', `Only ${v.stock} left.${inBag}`, 'quantity');
+    if (v.available <= 0) throw err(409, 'SOLD_OUT', 'This item is sold out.', 'quantity');
+    if (wanted > v.available) throw err(409, 'INSUFFICIENT_STOCK', `Only ${v.available} left.${inBag}`, 'quantity');
 
     if (line) {
       // price_seen_kobo deliberately untouched: a pending price notice must stay visible
@@ -335,10 +370,10 @@ async function ownLine(tx: Tx, userId: string, itemId: string) {
 export async function setQuantity(userId: string, itemId: string, quantity: number) {
   await db.transaction(async (tx) => {
     const { cart, line } = await ownLine(tx, userId, itemId);
-    const v = await variantInfo(tx, line.variantId);
+    const v = await variantInfo(tx, line.variantId, await dbNow(tx));
     if (!v || !onSale(v)) throw err(409, 'ITEM_NOT_AVAILABLE', 'This item is no longer available. Remove it from your bag.');
-    if (v.stock <= 0) throw err(409, 'SOLD_OUT', 'This item is sold out. Remove it from your bag.', 'quantity');
-    if (quantity > v.stock) throw err(409, 'INSUFFICIENT_STOCK', `Only ${v.stock} left.`, 'quantity');
+    if (v.available <= 0) throw err(409, 'SOLD_OUT', 'This item is sold out. Remove it from your bag.', 'quantity');
+    if (quantity > v.available) throw err(409, 'INSUFFICIENT_STOCK', `Only ${v.available} left.`, 'quantity');
     await tx.update(s.cartItems).set({ quantity, updatedAt: new Date() }).where(eq(s.cartItems.id, line.id));
     await tx.update(s.carts).set({ updatedAt: new Date() }).where(eq(s.carts.id, cart.id));
   });
@@ -383,13 +418,14 @@ export async function setDelivery(userId: string, body: { country?: string; meth
 /** Checks the code against the current bag and stores it only if it applies. Nothing is redeemed. */
 export async function applyCoupon(userId: string, code: string) {
   const cart = await cartFor(db, userId);
-  const lines = await loadLines(cart.id);
+  const now = await dbNow(db);
+  const lines = await loadLines(db, cart.id, now);
   const subtotals = new Map<string, number>();
   for (const l of lines) {
     // Same rule as getBag: sold-out and unavailable lines don't count
-    subtotals.set(l.sellerId, (subtotals.get(l.sellerId) ?? 0) + (l.variantActive && l.productStatus === 'ACTIVE' && l.sellerStatus === 'APPROVED' && l.stock > 0 ? l.priceKobo * l.quantity : 0));
+    subtotals.set(l.sellerId, (subtotals.get(l.sellerId) ?? 0) + (l.variantActive && l.productStatus === 'ACTIVE' && l.sellerStatus === 'APPROVED' && l.available > 0 ? l.priceKobo * l.quantity : 0));
   }
-  const check = await checkCoupon(code, userId, subtotals);
+  const check = await checkCoupon(db, code, userId, subtotals, now);
   if (!check.ok) throw err(422, check.code, check.message, 'code');
   await db.update(s.carts).set({ couponCode: check.coupon.code, updatedAt: new Date() }).where(eq(s.carts.id, cart.id));
   return getBag(userId);

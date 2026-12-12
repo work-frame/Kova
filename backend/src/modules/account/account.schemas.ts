@@ -24,7 +24,7 @@ export const changePasswordBody = z
   .strict()
   .refine((v) => v.currentPassword !== v.newPassword, { path: ['newPassword'], message: 'Choose a different password.' });
 
-const addressFields = {
+export const addressFields = {
   label: z.string().trim().min(1).max(40).default('Delivery address'),
   firstName: z.string().trim().min(1).max(60),
   lastName: z.string().trim().min(1).max(60),

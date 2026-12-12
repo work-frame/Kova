@@ -10,7 +10,9 @@ export const notFoundHandler: RequestHandler = (req, _res, next) => {
 /** One place that turns every error into the API error shape. */
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof AppError) {
-    res.status(err.status).json({ code: err.code, message: err.message, status: err.status, fieldErrors: err.fieldErrors });
+    const retryAfter = err.extra?.retryAfterSeconds;
+    if (typeof retryAfter === 'number') res.set('Retry-After', String(retryAfter));
+    res.status(err.status).json({ code: err.code, message: err.message, status: err.status, fieldErrors: err.fieldErrors, ...(err.extra ?? {}) });
     return;
   }
   // Malformed JSON body

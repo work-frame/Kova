@@ -123,6 +123,21 @@ export const openApiDocument = {
     '/wishlist/{productId}': {
       delete: { tags: ['Wishlist'], summary: 'Remove a product', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
     },
+    '/checkout': {
+      post: { tags: ['Orders'], summary: 'Place an order from the bag. Header Idempotency-Key (UUID) required. Body { addressId | address + saveAddress, expectedTotal }. 201 new order, 200 same key repeated, 409 TOTAL_CHANGED / OUT_OF_STOCK / BAG_NEEDS_ATTENTION / DESTINATION_CHANGED / COUPON_* with the fresh bag, 422 BAG_EMPTY / DELIVERY_METHOD_UNAVAILABLE / IDEMPOTENCY_KEY_REQUIRED / IDEMPOTENCY_KEY_REUSED, 503 CHECKOUT_BUSY with Retry-After. Stock is held 30 minutes; no payment is taken yet.', security: [{ bearerAuth: [] }], responses: { 200: { description: 'Order already created with this key' }, 201: { description: 'Order created, awaiting payment' }, 401: { description: 'Not signed in' }, 404: { description: 'Address not found' }, 409: { description: 'Bag changed; body includes the fresh bag' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' }, 503: { description: 'Busy, retry after Retry-After seconds' } } },
+    },
+    '/orders': {
+      get: { tags: ['Orders'], summary: 'Your orders, newest first (page, pageSize max 50)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Conflict (body includes the fresh bag where relevant)' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' } } },
+    },
+    '/orders/{orderNumber}': {
+      get: { tags: ['Orders'], summary: 'One of your orders (404 ORDER_NOT_FOUND otherwise)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Conflict (body includes the fresh bag where relevant)' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' } } },
+    },
+    '/orders/{orderNumber}/cancel': {
+      post: { tags: ['Orders'], summary: 'Cancel an unpaid order; releases stock and coupon use. Repeating is harmless. 409 ORDER_ALREADY_PAID once paid.', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Conflict (body includes the fresh bag where relevant)' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' } } },
+    },
+    '/orders/{orderNumber}/reorder': {
+      post: { tags: ['Orders'], summary: 'Add the order items to your bag at current prices; returns { bag, notAdded[] }', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Conflict (body includes the fresh bag where relevant)' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' } } },
+    },
   },
   components: {
     securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },

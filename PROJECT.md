@@ -4,7 +4,7 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-12
-Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Step 1 (`0004_money_bigint`, gate G6) applied and passing on the owner's machine. Step 2 (`0005_checkout`) built and awaiting owner review before it is applied.**
+Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6) and 2 (`0005_checkout`) applied and passing on the owner's machine. Step 3 (checkout service and orders API, gates G2 and G5) built and awaiting owner review. Phase 2 is not complete: outbox sending (G3, G4) and payment confirmation (G1) remain.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -84,7 +84,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 27 ta
 | Catalogue | categories, products (search, filters, sort, paginate), filters, detail, related, reviews, home | Built |
 | Bag | get, add, update qty, remove, clear, delivery, coupon preview, acknowledge prices (server-side totals per store) | Built |
 | Wishlist | get, add, remove | Built |
-| Checkout + orders | checkout, list, detail, cancel, reorder | Phase 2, design approved; not built |
+| Checkout + orders | checkout, list, detail, cancel, reorder; 30-minute stock holds; hold-expiry job | Built (step 3, awaiting review); emails queued in outbox, not sent yet |
 | Seller portal | store application, products, stock, own orders | Planned |
 | Admin | stores, products, orders, customers, coupons, delivery rates, outbox, stats | Planned |
 | Payments | initialize, verify, webhook, refunds | Last phase |
@@ -175,10 +175,13 @@ Connecting the storefront to the built APIs is phase 5.
 
 **Verified:** `tsc --noEmit` clean, `npm run build` clean, all 15 routes rendered in headless Chrome at 1440 px and 390 px with zero page errors, demo login, add to bag, order detail.
 
+- 2026-12-12: **Step 2 applied by the owner** (164 tests passing on the owner's machine), pushed `5e441cd`.
+- 2026-12-12: **Phase 2 step 3, checkout service and orders API.** `POST /checkout` (Idempotency-Key header required) runs the approved single transaction: claim key, lock bag, coupon, delivery rates (share), stores and products (share), variants (update), each by id; cutoff from `clock_timestamp()` after the last lock; final bag rebuilt from locked rows; refuses with 409 `OUT_OF_STOCK`, `BAG_NEEDS_ATTENTION`, `TOTAL_CHANGED`, `DESTINATION_CHANGED` or `COUPON_*` (with the fresh bag), 422 `BAG_EMPTY`, `DELIVERY_METHOD_UNAVAILABLE`, `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`; writes order, store orders (commission rate snapshot, self-purchase flag), item snapshots, timeline, 30-minute stock holds, reserved coupon use, optional address save, empties the bag, queues `order.created` in the outbox, links the key. Retries deadlock, serialization and lock-timeout errors 3 times, then 503 `CHECKOUT_BUSY` with `Retry-After: 2`. `GET /orders`, `GET /orders/:orderNumber`, `POST .../cancel` (unpaid only, repeat-safe, releases holds and coupon use), `POST .../reorder` (current prices, `notAdded[]`). Expired holds stop counting at once (`variant_available`); orders past their hold show as cancelled on read; a 60-second sweep (one order per transaction, SKIP LOCKED) tidies them and queues `order.expired`. Bag, catalogue and coupon counts now use the same expiry-aware rules. Order view never exposes commission, self-purchase flags, keys or store ids; stores and items listed in a stable order. Tests: `tests/checkout.test.ts` (25): multi-store order, idempotency (same key, different body, missing key, 5 concurrent same-key requests = 1 order), last unit with 10 buyers = 1 order, 5 units with 8 buyers = 5 orders, last coupon use with 5 buyers = 1, opposite bag orders without deadlock, stale total, price change, suspended store, same-day outside Lagos, destination mismatch, another user's address and orders (404), held stock in catalogue and bag, expired hold frees stock immediately, cancel, concurrent sweeps, lazy expiry, reorder, self-purchase flag, address consent, snapshots, ₦322.5M order, 401s, Retry-After. Full suite 189/189 (checkout file stable over 8 repeated runs), build OK, end-to-end run against the seeded database. Awaiting owner review; not applied on the owner's machine.
+
 ## 10. Pending tasks
 
-- Owner's go-ahead to start Phase 2 implementation (design revision 7 is approved; no code until authorised).
-- Phase 2 mandatory test gates G1 to G6 (`docs/checkout-and-orders.md`, top of file) once implementation starts.
+- Owner review of step 3 (checkout service and orders API).
+- Remaining Phase 2 gates: G3 and G4 (outbox worker sending emails), G1 (payment confirmation race, before any payment feature).
 - Real product photos (see known gaps).
 - Owner decisions still open (section 12).
 
@@ -190,7 +193,8 @@ Connecting the storefront to the built APIs is phase 5.
 - Dev-only audit findings (Vitest 3 / drizzle-kit transitive deps); production deps: 0 vulnerabilities. Retry Vitest 4 when its npm install bug is fixed.
 - Admin MFA not built yet (required before production launch).
 - VAT rate and whether delivery carries VAT are provisional settings: confirm with an accountant before launch.
-- Money columns are still integer kobo (max about ₦21.4M per value); moving all of them to BIGINT is decided and planned in migration `0004_money_bigint` (Phase 2).
+- Order emails (`order.created`, `order.expired`, `order.cancelled`) are queued in the outbox but not sent until the outbox worker is built (gates G3, G4).
+- No payment yet: orders stay awaiting payment until they are cancelled or their 30-minute hold expires.
 
 ## 12. Technical decisions
 
@@ -223,8 +227,9 @@ Connecting the storefront to the built APIs is phase 5.
 
 ## 13. Testing status
 
-140 backend tests in 9 files, all passing on the owner's machine (2026-12-12): health (8), database rules (16),
-auth (18), sessions (19), rate limits (10), account (14), catalogue (20), bag and wishlist (31), pricing maths (4).
+189 backend tests in 12 files in the workspace (2026-12-12; 164 confirmed on the owner's machine before step 3):
+health, database rules, auth, sessions, rate limits, account, catalogue, bag and wishlist, pricing maths, money (9),
+checkout schema (15), checkout and orders (25). Gates passed: G6 (BIGINT), G2 and G5 for checkout (step 3, pending owner run).
 Integration tests run against a separate `kova_test` database and Redis database 15. Frontend: type check and build
 pass; no automated frontend tests yet. Phase 2 test plan: `docs/checkout-and-orders.md` section 15.
 
@@ -236,4 +241,4 @@ Not started. Hosting target not chosen. Checklist so far: external uptime monito
 
 ## Next exact task
 
-**Owner reviews and applies step 2 (`0005_checkout`).** Then step 3: the checkout service (`POST /checkout`, check phase with the global lock order and `clock_timestamp()` cutoff, write phase, idempotency), switching the bag and catalogue to `variant_available` and expiry-aware coupon counts, order history/detail/cancel/reorder, hold-expiry job, outbox table writes, and gates G2 and G5 tests. Outbox sending (G3, G4) and payment confirmation (G1) follow.
+**Owner reviews and applies step 3 (checkout service and orders API).** Then step 4: the outbox worker (claim and lease, batch of 5, 30-second timeout, 120-second lease, 8 attempts, FAILED alerts) sending order emails, with gates G3 and G4. Payment confirmation (G1) comes with the payments phase, last.

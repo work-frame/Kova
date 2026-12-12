@@ -1,6 +1,11 @@
 # Checkout and orders (Phase 2): design proposal
 
-**Status: proposal for review (revision 2.1: failed-event alerting, inspection and retry; duplicate-email limits). No code written, no migration generated or applied.**
+**Status: proposal for review (revision 3).** Revision 3 corrects four findings from the review of 2.1:
+idempotency keys kept permanently (section 6), outbox claim-and-lease with sending outside any transaction
+(section 2a), external uptime monitoring required (section 17), and orders created before the rows that reference
+them (sections 1 and 2).
+
+Earlier status line: proposal for review (revision 2.1: failed-event alerting, inspection and retry; duplicate-email limits). No code written, no migration generated or applied.**
 Prepared 2026-12-12 after Phase 1 acceptance (commit `7beee8e`, 140 tests). Revision 2 adds the owner's preliminary
 answers (section 16), a transactional outbox for email (section 2a), transaction boundaries, cleanup-job
 coordination across instances, and inline addresses with consent.
@@ -25,23 +30,29 @@ Customer bag (Phase 1, preview)
       │  POST /api/v1/checkout   Idempotency-Key: <uuid>   { addressId, expectedTotal }
       ▼
 ONE database transaction
-  1. idempotency key: claim it, or return the stored result
-  2. lock the customer's bag row
-  3. rebuild the bag from live data; refuse if anything needs attention
-  4. lock coupon row (if any) and reserve one use
-  5. lock variant rows (sorted by id) and reserve stock for 30 minutes
-  6. create the order, one store order per store, order items (price snapshots)
-  7. remove the ordered lines from the bag
-  8. write an outbox event "order.created" (the email request, not the email)
-  9. store the response against the idempotency key
+  CHECK PHASE (locks taken, nothing written except the idempotency claim)
+   1. idempotency key: claim it, or return the original order
+   2. lock the customer's bag row
+   3. rebuild the bag from live data; refuse if anything needs attention
+   4. lock coupon row (if any); count live uses; refuse if none left
+   5. lock variant rows (sorted by id); compute available; refuse if short
+  WRITE PHASE (every check passed; parents before children)
+   6. insert order → store orders → order items → first timeline event
+   7. insert stock reservations      (order_id now exists)
+   8. insert coupon redemption       (order_id now exists)
+   9. optional address-book save; remove ordered lines from the bag
+  10. insert outbox event "order.created" (the email request, not the email)
+  11. link the idempotency row to the order
 COMMIT
       │
       ▼
-outbox worker (separate, retried): sends "order received, awaiting payment" email
+outbox worker (claim, commit, send outside any transaction, record result): "order received, awaiting payment" email
 ```
 
-If any step fails, the whole transaction rolls back: no order, no stock held, no coupon use, no outbox event, bag
-unchanged. Database work is all-or-nothing; work outside the database (email) is driven from the committed outbox
+Locks are taken in the check phase, so every check reads values that can't change before commit. Rows are written
+only in the write phase, parents first, so every foreign key points at a row that already exists in the same
+transaction. If any step fails, the whole transaction rolls back: no order, no stock held, no coupon use, no outbox
+event, bag unchanged. Database work is all-or-nothing; work outside the database (email) is driven from the committed outbox
 row, never done inside the transaction (section 2a).
 
 ## 2. Transaction flow in detail
@@ -61,17 +72,24 @@ Settings inside the transaction: `SET LOCAL lock_timeout = '5s'`, `SET LOCAL sta
 | Step | What happens | Refuses with |
 |---|---|---|
 | 0. Request checks | Body strict (Zod). `Idempotency-Key` header is a UUID. Either `addressId` (must belong to the customer, 404 otherwise) or an inline `address` validated by the same schema as the address book | 422, 404 |
-| 1. Idempotency | `INSERT ... ON CONFLICT DO NOTHING` (section 6) | stored response, or 422 `IDEMPOTENCY_KEY_REUSED` |
+| **Check phase** | | |
+| 1. Idempotency | `INSERT ... ON CONFLICT DO NOTHING` (section 6). On conflict: return the original order, or refuse a different body | original order (200), 422 `IDEMPOTENCY_KEY_REUSED` |
 | 2. Lock bag | `SELECT ... FROM carts WHERE user_id = $1 FOR UPDATE` | 422 `BAG_EMPTY` |
 | 3. Revalidate | Same code as `GET /bag` (one function, so preview and checkout can't drift): every line must be `ok` (no sold-out, unavailable, short stock or unacknowledged price change); delivery method valid for the address (zone, and states for same-day Lagos); address country matches the bag destination | 409 `BAG_NEEDS_ATTENTION` (with the fresh bag), 409 `DESTINATION_CHANGED`, 422 `DELIVERY_METHOD_UNAVAILABLE` |
-| 3b. Total guard | Server computes the total. If it differs from `expectedTotal` (the amount the customer saw), refuse. `expectedTotal` is only compared, never used | 409 `TOTAL_CHANGED` (with the fresh bag) |
-| 4. Coupon | Lock coupon row, recount live uses, insert `RESERVED` redemption (section 5) | 409 `COUPON_EXHAUSTED`, `COUPON_ALREADY_USED`, other coupon codes |
-| 5. Stock | Lock variant rows in id order, compute available, insert reservations (section 4) | 409 `OUT_OF_STOCK` (with the fresh bag) |
-| 6. Create order | `orders`, `seller_orders`, `order_items`, first `order_events` row | constraint errors = 500 (bug, logged) |
-| 7. Bag | Delete the ordered lines and clear the coupon | |
-| 7b. Address book | Only if the customer ticked "save this address": insert it into `addresses` (same transaction) | |
-| 8. Outbox | Insert `outbox_events` row `order.created` with the order id | |
-| 9. Save result | Store response status and body on the idempotency row | |
+| 3b. Total guard | Server computes the total. If it differs from `expectedTotal` (the amount the customer saw), refuse. `expectedTotal` is only compared, never used | 409 `TOTAL_CHANGED` (with the full updated breakdown) |
+| 4. Coupon check | Lock coupon row (`FOR UPDATE`), recount live uses (section 5). Nothing inserted yet | 409 `COUPON_EXHAUSTED`, `COUPON_ALREADY_USED`, other coupon codes |
+| 5. Stock check | Lock variant rows in id order (`FOR UPDATE`), compute available for each line (section 4). Nothing inserted yet | 409 `OUT_OF_STOCK` (with the fresh bag) |
+| **Write phase** | | |
+| 6. Order | Insert `orders` (gets its id), then `seller_orders`, then `order_items`, then the first `order_events` row | constraint errors = 500 (bug, logged) |
+| 7. Stock holds | Insert `stock_reservations` rows referencing the new order (FK satisfied) | |
+| 8. Coupon use | Insert the `RESERVED` `coupon_redemptions` row referencing the new order (FK satisfied) | |
+| 9. Bag and address | Only if the customer ticked "save this address": insert it into `addresses`. Delete the ordered lines and clear the bag's coupon | |
+| 10. Outbox | Insert `outbox_events` row `order.created` with the order id | |
+| 11. Link key | Set `idempotency_keys.order_id` and `response_status = 201` | |
+
+Why the write phase can't fail on availability: the coupon row and every variant row are locked in steps 4 and 5
+and stay locked until commit, so no other checkout can take the stock or the coupon use in between. The counts
+computed in the check phase are still true when the rows are inserted.
 
 **Retries.** Deadlock (`40P01`), serialization failure (`40001`) or lock timeout (`55P03`) roll the transaction back.
 The server retries the whole transaction up to 3 times with 50 to 200 ms random waits, then answers
@@ -81,44 +99,72 @@ The server retries the whole transaction up to 3 times with 50 to 200 ms random 
 
 | Inside the checkout transaction (all or nothing) | Outside it |
 |---|---|
-| Idempotency claim and stored response | Rate-limit counter in Redis (checked before the transaction; not refunded on failure, by design) |
-| Bag lock, revalidation, removal of ordered lines | Email delivery (outbox worker) |
+| Idempotency claim and link to the order | Rate-limit counter in Redis (checked before the transaction; not refunded on failure, by design) |
+| Bag lock, revalidation, removal of ordered lines | Email delivery: claim, send and result are three separate steps (below) |
 | Coupon redemption reservation | Logging |
 | Stock reservations | |
 | Order, store orders, items, timeline event | |
 | Optional address-book save | |
 | Outbox event row | |
 
-**Transactional outbox.** A new table `outbox_events (id, type, aggregate_id, payload jsonb, status PENDING | SENT |
-FAILED, attempts, next_attempt_at, last_error, created_at, sent_at)`. Checkout, cancellation and hold expiry each
-insert their event in the same transaction as the change it describes. So an email request exists **if and only if**
-the order change committed: no email for a rolled-back order, no lost email for a committed one.
+**Transactional outbox.** A new table `outbox_events` (schema in section 11). Checkout, cancellation and hold expiry
+each insert their event in the same transaction as the change it describes. So an email request exists **if and
+only if** the order change committed: no email for a rolled-back order, no lost email for a committed one.
 
-The outbox worker runs in the same background loop as hold cleanup (section 10):
+**Outbox worker: claim, lease, send, record.** No database transaction or row lock is ever held while talking to the
+email provider.
 
-- claims up to 50 due rows with `FOR UPDATE SKIP LOCKED`, sends, marks `SENT`;
-- on failure: `attempts + 1`, `next_attempt_at` backs off (1 min, 5 min, 30 min, 2 h, 6 h), `last_error` kept;
-- after 8 attempts (about 9 hours of retrying): `FAILED`. Nothing is dropped; the row stays with its payload,
-  attempt count and last error.
+| Step | Transaction | What happens |
+|---|---|---|
+| 1. Claim | short transaction A | Pick due events and lease them to this worker, then **commit** (SQL below). `attempts` goes up at claim time, so an event that crashes the worker every time still reaches `FAILED` instead of looping forever |
+| 2. Send | **none** | Call the email provider with a 30-second timeout. No database connection is held during the call |
+| 3a. Success | short transaction B | `UPDATE ... SET status = 'SENT', sent_at = now(), lease_owner = NULL, lease_until = NULL WHERE id = $id AND lease_owner = $me AND status = 'SENDING'` |
+| 3b. Failure | short transaction B | Same guard; `status = 'PENDING'` with `next_attempt_at` backed off (1 min, 5 min, 30 min, 2 h, 6 h), or `FAILED` when `attempts >= 8`; `last_error` stored; lease cleared |
+
+```sql
+-- step 1: claim (transaction A, then COMMIT)
+UPDATE outbox_events
+SET status = 'SENDING', lease_owner = $me, lease_until = now() + interval '2 minutes', attempts = attempts + 1
+WHERE id IN (
+  SELECT id FROM outbox_events
+  WHERE (status = 'PENDING' AND next_attempt_at <= now())
+     OR (status = 'SENDING' AND lease_until < now())          -- recovery: lease of a crashed worker ran out
+  ORDER BY next_attempt_at
+  FOR UPDATE SKIP LOCKED
+  LIMIT 20
+)
+RETURNING *;
+```
+
+- **Lease length (2 minutes) is longer than the send timeout (30 seconds) plus margin**, so a live worker always
+  finishes before its lease can be taken over.
+- **Crashed worker:** its events stay `SENDING` until `lease_until` passes, then the next claim picks them up.
+  Nothing needs to notice the crash.
+- **Fencing:** step 3 only updates the row if this worker still owns the lease (`lease_owner = $me AND status =
+  'SENDING'`). If a very slow worker lost its lease and another worker took the event, the slow worker's update
+  matches no row, is logged as `outbox.lease_lost`, and changes nothing.
+- `$me` is a random id created when the process starts.
+- Several API instances can run the worker at once: `SKIP LOCKED` in the claim stops two of them claiming the same
+  event, and the lease stops anyone re-claiming it while it's being sent. No advisory lock is needed.
 
 **When an event fails for good (alert, inspect, retry):**
 
 | Need | Phase 2 (before the admin screens exist) | Admin phase |
 |---|---|---|
-| Alert | The worker logs `outbox.failed` at error level with event id, type and order number, and writes an `audit_events` row. `GET /health/ready` reports `outboxFailed` and `outboxOldestPendingMinutes`, so uptime monitoring can alert when either is above zero or above a threshold. Once a day, if any events are `FAILED`, an alert email goes to the store owner address (`OWNER_ALERT_EMAIL`) | Dashboard badge with the failed count |
+| Alert | **Primary: an external uptime monitor** polls `GET /health/ops` and alerts through its own channel (section 17). Also: the worker logs `outbox.failed` at error level with event id, type and order number, and writes an `audit_events` row. Secondary only: a daily email to `OWNER_ALERT_EMAIL` while any events are `FAILED` (it may fail for the same reason) | Dashboard badge with the failed count |
 | Inspect | `npm run outbox:list -- --status FAILED` prints id, type, order number, attempts, last error, created time | Admin list with filters and the full payload |
-| Retry | `npm run outbox:retry -- <eventId>` or `-- --all-failed` resets the row to `PENDING`, `attempts = 0`, due now; the action is written to `audit_events` | Retry button per event and in bulk |
+| Retry | `npm run outbox:retry -- <eventId>` or `-- --all-failed` resets `FAILED` rows to `PENDING`, `attempts = 0`, due now, lease cleared; the action is written to `audit_events` | Retry button per event and in bulk |
 | Discard | Not offered: failed events are kept as a record | Admin can mark one "resolved manually" with a note |
 
-If mail delivery itself is down, the daily alert email may fail too. That's why the health endpoint is the primary
-alert: it doesn't depend on email.
+If mail delivery itself is down, the daily alert email may fail too. That's why the external monitor is the primary
+alert: it runs outside KOVA and doesn't use KOVA's email.
 
 **Duplicate emails: what can and can't be prevented.**
 
-- Two workers can never send the same event at the same time: claiming uses `FOR UPDATE SKIP LOCKED` inside the
-  sending transaction.
+- Two workers can never send the same event at the same time: the claim uses `SKIP LOCKED` and the lease keeps the
+  event away from other workers while it's being sent.
 - That does **not** close the crash window. The mail server can accept a message and the process can die before
-  `SENT` is committed; on restart the event is still `PENDING` and is sent again. No database technique removes this
+  `SENT` is committed; when the lease runs out the event is claimed again and sent again. No database technique removes this
   window, because the mail server is outside the database.
 - What reduces it: (1) the event id is sent as the message's `Message-ID` header; (2) if the production email
   provider supports idempotency keys (several transactional providers accept an idempotency header on their send
@@ -168,7 +214,7 @@ Both checkouts lock the variant row with `SELECT ... FOR UPDATE`. The second wai
 ```
 T1  lock variant X                    T2  lock variant X  (waits)
 T1  available = 1 − 0 = 1 ✓
-T1  insert reservation (1 unit)
+T1  insert order, then reservation (1 unit)
 T1  COMMIT                            T2  (lock acquired) available = 1 − 1 = 0 ✗
                                       T2  ROLLBACK → 409 OUT_OF_STOCK
 ```
@@ -203,7 +249,8 @@ At checkout, with the coupon row locked (`SELECT ... FROM coupons WHERE id = $1 
 
 1. Recheck active, dates, minimum spend, store scope (as the bag does).
 2. Count live uses overall (against `max_uses`) and for this customer (against `max_uses_per_user`).
-3. Insert a `RESERVED` redemption with the discount amount and `expires_at`.
+3. In the write phase, after the order row exists: insert a `RESERVED` redemption with the discount amount and
+   `expires_at`. The coupon row stays locked until commit, so the count from step 2 still holds.
 
 Two customers racing for the last use of a coupon queue on the coupon row lock; the second recounts after the first
 commits and gets `COUPON_EXHAUSTED`. One customer using a once-per-customer code in two checkouts at once is caught
@@ -222,25 +269,32 @@ history of past orders. Payout maths stays in the payments phase.
 The storefront creates one UUID when the customer reaches the review step and sends it as `Idempotency-Key` on
 every attempt for that checkout (double clicks, network retries, refresh).
 
+**Checkout keys are kept permanently.** They are never expired or deleted, so the key on an order and the key in
+`idempotency_keys` agree forever, and a retry at any time returns the original order. One row per order is small.
+
 Inside the checkout transaction:
 
 ```sql
-INSERT INTO idempotency_keys (user_id, scope, key, request_hash, expires_at)
-VALUES ($user, 'checkout', $key, $hash, now() + interval '24 hours')
+INSERT INTO idempotency_keys (user_id, scope, key, request_hash)
+VALUES ($user, 'checkout', $key, $hash)
 ON CONFLICT (user_id, scope, key) DO NOTHING
 RETURNING id;
 ```
 
 | Situation | Result |
 |---|---|
-| New key | Row claimed, checkout runs, response saved on the row before commit |
-| Same key, earlier attempt committed | Insert does nothing; return the saved response (same order, same status) |
+| New key | Row claimed, checkout runs, row linked to the new order (`order_id`) before commit. 201 with the order |
+| Same key, earlier attempt committed | Insert does nothing; read `order_id` from the row and return **that order as it is now** (current status), 200. Works a minute or a year later |
 | Same key, earlier attempt still running | Postgres makes the second insert wait on the unique index until the first finishes, then the row above applies |
-| Same key, earlier attempt failed (rolled back) | The row was rolled back too, so this attempt runs fresh. Right behaviour: stock may be available now |
+| Same key, earlier attempt failed (rolled back) | The claim was rolled back too, so this attempt runs fresh. Right behaviour: stock may be available now |
 | Same key, different request body (hash differs) | 422 `IDEMPOTENCY_KEY_REUSED` |
-| Key older than 24 hours | Treated as new (a sweeper deletes expired rows) |
 
-Second guard: `orders` keeps its unique `(user_id, idempotency_key)`.
+There is no expiry to clash with `orders (user_id, idempotency_key)`: both live as long as the order. Returning the
+order's current state (not a stored copy of the first response) means a retry after a cancellation shows it as
+cancelled, which is the truth. Other scopes added later (for example payment start) may expire their keys; the
+schema allows `expires_at` to be empty for checkout and set for those.
+
+Second guard: `orders` keeps its unique `(user_id, idempotency_key)`, also permanent.
 
 Third guard: checkout removes the ordered lines from the bag. A second checkout with a **new** key (a bug in the
 client) finds an empty bag and gets 422 `BAG_EMPTY` instead of creating a second order.
@@ -332,27 +386,35 @@ Status shown to the storefront (the frontend `OrderStatus` type gains `awaiting_
 | `SHIPPED`, `DELIVERED` | `shipped`, `delivered` |
 | `CANCELLED` (any reason), `REFUNDED` | `cancelled` |
 
-## 10. Releasing expired holds (and running the outbox)
+## 10. Releasing expired holds
 
-Correctness never depends on this job (section 4): expired holds stop counting immediately. The job tidies up:
+Correctness never depends on this job (section 4): expired holds stop counting immediately. The job tidies up.
 
-- Runs inside the API process every 60 seconds. No new infrastructure.
-- **Coordination across several API instances**, two layers, both in the shared Postgres:
-  1. Each run opens a transaction and calls `pg_try_advisory_xact_lock(<cleanup key>)`. Only one instance gets it;
-     the others skip this run. The transaction-scoped form is used on purpose: a session lock would stick to one
-     pooled connection and could outlive a crashed run.
-  2. Each order and outbox row is claimed with `FOR UPDATE SKIP LOCKED`, so even if two runs did overlap they
-     could never process the same order or send the same event twice in parallel.
-  A crashed instance releases its lock automatically when its connection closes.
-- Picks up to 100 orders `WHERE status = 'PENDING_PAYMENT' AND reserved_until < now()` with
-  `FOR UPDATE SKIP LOCKED` (never blocks a customer's request on the same order).
-- Each order expires in its own transaction: order and store orders → `CANCELLED` with
-  `cancel_reason = 'payment_timeout'`, reservations → `RELEASED`, coupon → `RELEASED`, timeline event, outbox
-  event `order.expired`.
-- Also deletes `idempotency_keys` past `expires_at`.
-- A crash part-way loses nothing: finished orders are committed, the rest are picked up next minute.
+- Runs inside the API process every 60 seconds, alongside the outbox worker (section 2a). No new infrastructure.
+- **Coordination across several API instances** is done per order, in the shared Postgres. Each order is expired in
+  its own short transaction that claims it first:
+
+  ```sql
+  SELECT id FROM orders
+  WHERE status = 'PENDING_PAYMENT' AND reserved_until < now()
+  ORDER BY reserved_until
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1;
+  ```
+
+  Two instances running at the same moment each get a different order (or none); neither waits on the other, and no
+  order is expired twice. A customer cancelling the same order holds its row lock, so the job skips it and the
+  customer's action wins. Revision 2 also proposed an advisory lock; it is dropped, because a transaction-scoped
+  advisory lock would have to stay open across the whole run, and the row claim above already guarantees one
+  worker per order.
+- Expiring an order, in that transaction: order and store orders → `CANCELLED` with
+  `cancel_reason = 'payment_timeout'`, reservations → `RELEASED`, coupon redemption → `RELEASED`, timeline event,
+  outbox event `order.expired`.
+- Up to 100 orders per run; a crash part-way loses nothing (each order committed on its own, the rest picked up next
+  minute).
 - Reading an expired order (`GET /orders/...`) expires it on the spot using the same function, so the customer
   never sees an expired order shown as awaiting payment.
+- Checkout idempotency keys are **not** cleaned up (section 6).
 
 ## 11. Schema changes and migration plan
 
@@ -400,7 +462,15 @@ CREATE TABLE stock_reservations (
 CREATE INDEX stock_reservations_active_idx ON stock_reservations (variant_id) WHERE status = 'ACTIVE';
 
 ALTER TABLE coupon_redemptions ADD COLUMN expires_at timestamptz;
-ALTER TABLE coupon_redemptions ADD CONSTRAINT coupon_redemptions_order_fk FOREIGN KEY (order_id) REFERENCES orders;
+ALTER TABLE coupon_redemptions ADD CONSTRAINT coupon_redemptions_order_fk FOREIGN KEY (order_id) REFERENCES orders ON DELETE RESTRICT;
+-- stock_reservations.order_id and coupon_redemptions.order_id are immediate (not deferred) foreign keys:
+-- checkout inserts the order first in the same transaction (section 2, write phase), so they are always satisfied.
+
+-- idempotency: checkout keys are permanent and point at their order
+ALTER TABLE idempotency_keys ALTER COLUMN expires_at DROP NOT NULL,
+  ADD COLUMN order_id uuid REFERENCES orders ON DELETE RESTRICT;
+ALTER TABLE idempotency_keys ADD CONSTRAINT idempotency_keys_checkout_permanent
+  CHECK (scope <> 'checkout' OR expires_at IS NULL);
 
 ALTER TABLE seller_orders ADD COLUMN discount_kobo bigint NOT NULL DEFAULT 0,
   ADD COLUMN shipping_kobo bigint NOT NULL DEFAULT 0, ADD COLUMN vat_kobo bigint NOT NULL DEFAULT 0,
@@ -419,13 +489,17 @@ ALTER TABLE order_items ADD COLUMN color_hex text;
 
 ALTER TABLE shipping_rates ADD COLUMN allowed_states text[];   -- NULL = everywhere in the zone; same-day = {'Lagos'}
 
-CREATE TYPE outbox_status AS ENUM ('PENDING', 'SENT', 'FAILED');
+CREATE TYPE outbox_status AS ENUM ('PENDING', 'SENDING', 'SENT', 'FAILED');
 CREATE TABLE outbox_events (
   id uuid PRIMARY KEY, type text NOT NULL, aggregate_id uuid NOT NULL, payload jsonb NOT NULL,
   status outbox_status NOT NULL DEFAULT 'PENDING', attempts integer NOT NULL DEFAULT 0,
-  next_attempt_at timestamptz NOT NULL DEFAULT now(), last_error text, created_at timestamptz NOT NULL, sent_at timestamptz
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  lease_owner text, lease_until timestamptz,
+  last_error text, created_at timestamptz NOT NULL, sent_at timestamptz,
+  CONSTRAINT outbox_lease_consistent CHECK ((status = 'SENDING') = (lease_owner IS NOT NULL AND lease_until IS NOT NULL))
 );
 CREATE INDEX outbox_events_due_idx ON outbox_events (next_attempt_at) WHERE status = 'PENDING';
+CREATE INDEX outbox_events_lease_idx ON outbox_events (lease_until) WHERE status = 'SENDING';
 
 -- hard ceiling backstop for the configurable unit-price cap (section 12)
 ALTER TABLE product_variants ADD CONSTRAINT product_variants_price_ceiling CHECK (price_kobo <= 100000000000);
@@ -464,13 +538,17 @@ dropped. The written reverse SQL goes in the migration notes, though production 
 | Coupon used up meanwhile | Rollback. 409 `COUPON_EXHAUSTED`; the bag shows the coupon as invalid |
 | Deadlock, serialization failure, lock timeout | Automatic retry up to 3 times, then 503 `CHECKOUT_BUSY` with `Retry-After` |
 | Database connection drops mid-checkout | Postgres rolls back. Client retries with the same key and gets a fresh attempt |
-| Commit succeeded but the response never reached the browser | Client retries with the same key and gets the same order |
+| Commit succeeded but the response never reached the browser | Client retries with the same key (any time later) and gets the same order, as it is now |
 | Two tabs submit at once (same key) | One creates the order; the other waits, then receives the same order |
 | Two tabs submit at once (different keys) | One creates the order; the other finds the bag empty: 422 `BAG_EMPTY` |
-| Email fails after commit | Outbox retries with back-off; after 8 attempts marked `FAILED` and logged |
-| Server crashes right after commit | Order and its outbox event are committed; the worker sends the email on its next run |
-| Server crashes after sending, before marking sent | Email sent twice (at-least-once delivery, accepted) |
-| Cleanup job crashes mid-batch | Finished orders committed; the rest picked up next run. Correctness unaffected |
+| Email fails after commit | Outbox retries with back-off; after 8 attempts marked `FAILED`, logged, audited, and reported by `/health/ops` to the external monitor |
+| Server crashes right after checkout commit | Order and its outbox event are committed; a worker claims the event on its next run |
+| Worker crashes while sending (event `SENDING`) | Lease runs out after 2 minutes; another claim picks it up. If the first send had reached the provider, the email arrives twice (at-least-once, accepted) |
+| Email provider slow or hanging | 30-second timeout; no database transaction or lock is open meanwhile; counts as a failed attempt |
+| Slow worker finishes after losing its lease | Its result update matches no row (fencing); logged as `outbox.lease_lost` |
+| Events stuck (worker not running at all) | `/health/ops` reports the oldest pending age; external monitor alerts past 15 minutes |
+| Cleanup job crashes mid-run | Each expired order committed on its own; the rest picked up next run. Correctness unaffected |
+| Write-phase insert fails (bug) | Whole transaction rolls back, including the order row; nothing partial survives |
 | Store suspended between bag and checkout | Line becomes `unavailable`; checkout refuses with the fresh bag |
 | Address outside Lagos with same-day delivery | 422 `DELIVERY_METHOD_UNAVAILABLE` |
 | Totals mismatch bug | Deferred trigger fails the commit: 500, logged, nothing stored |
@@ -508,16 +586,34 @@ Error codes: `BAG_EMPTY`, `BAG_NEEDS_ATTENTION`, `TOTAL_CHANGED`, `DESTINATION_C
 - Two multi-store bags locking the same variants in opposite bag order: both finish, no deadlock error.
 - 5 checkouts race for a coupon with `max_uses = 1`: exactly 1 redemption.
 - One customer, once-per-customer code, two parallel checkouts: one succeeds.
-- Same idempotency key sent 5 times at once: 1 order, 5 identical responses.
+- Same idempotency key sent 5 times at once: 1 order; one 201 and four 200 responses, all for the same order.
 - Cancel and `confirmOrderPaid` at the same time: exactly one wins, state consistent.
 
-**Expiry:** hold expired but not cleaned up: stock available to the catalogue, bag and checkout immediately;
-expired coupon reservation stops counting; the cleanup job releases and cancels; job run twice changes nothing;
-`SKIP LOCKED` doesn't block a customer request; reading an expired order expires it.
+**Write order and constraints:** checkout writes the order before its reservations and redemption (immediate FKs
+never fail); a forced failure after the order insert (for example in the reservation insert) rolls back the order
+too, leaving no order, store order, item, hold, redemption or outbox row; inserting a reservation for a missing
+order is rejected by the database.
 
-**Outbox:** an event exists only when the order committed (rolled-back checkout leaves none); failed sends back off
-and retry; 8 failures mark `FAILED`, write an audit event and show in `/health/ready`; the retry script resets a
-failed event and it sends; a simulated crash after send and before marking re-sends with the same `Message-ID`; two workers never claim the same event; cancel and expiry write their events.
+**Idempotency retention:** a key used a long time ago (created with an old timestamp) still returns the original
+order and never creates a second one; a retry after the order was cancelled returns it as cancelled; a checkout key
+row with `expires_at` set is rejected by the database; nothing deletes checkout keys.
+
+**Expiry:** hold expired but not cleaned up: stock available to the catalogue, bag and checkout immediately;
+expired coupon reservation stops counting; the cleanup job releases and cancels; two cleanup runs at the same
+moment expire each order exactly once; job run twice changes nothing; `SKIP LOCKED` doesn't block a customer
+request; a customer cancel racing the job leaves one consistent result; reading an expired order expires it.
+
+**Outbox:** an event exists only when the order committed (rolled-back checkout leaves none); the claim commits
+before sending (a test provider that waits checks that no transaction is open and the row is not locked during the
+call); failed sends back off and retry; 8 failures mark `FAILED`, write an audit event and show in `/health/ops`;
+a `SENDING` event whose lease ran out is claimed again (simulated crash); a worker that lost its lease can't mark the
+event `SENT` (fencing); the same event sent twice after a crash carries the same `Message-ID`; two workers claiming
+at once never get the same event; the retry script resets a failed event and it sends; cancel and expiry write
+their events; the database rejects a `SENDING` row without a lease.
+
+**Monitoring endpoint:** `/health/ops` returns 503 when failed events exist or the oldest due event is older than the
+threshold, 200 otherwise; it refuses requests without the monitor token; `/health/ready` is unaffected (the load
+balancer must not pull an instance because email is down).
 
 **Money:** store orders sum to the order (and the deferred trigger rejects a forced mismatch); discount split and VAT
 per store match the bag; an order above ₦21.4 million stores and reads back exactly; `koboFromDb` rejects an unsafe
@@ -541,5 +637,18 @@ store ids, commission or other customers' data in responses.
 | Q3 | Unit price cap | **₦50 million initially, configurable by the platform** (`MAX_UNIT_PRICE_KOBO`), with a ₦1 billion database ceiling as backstop |
 | Q4 | `commission_kobo` | **Left empty.** No commission is calculated until the commission model is approved; only the store's rate is recorded |
 | Q5 | Payment after the hold expired | **Deferred to the payments phase, and a required entry condition for it**: payment integration can't start until this is designed and approved |
-| Q6 | Cleanup job inside the API | **Yes, initially**, with distributed coordination: transaction-scoped advisory lock plus `SKIP LOCKED` row claims (section 10) |
+| Q6 | Cleanup job inside the API | **Yes, initially**, with distributed coordination in the shared database: each expired order claimed with `SKIP LOCKED` in its own transaction (section 10); outbox events claimed with leases (section 2a). Revision 3 drops the advisory lock |
 | Q7 | New address at checkout | **Save to the address book only with the customer's consent** (`saveAddress`, no default). Otherwise kept on the order only |
+
+## 17. Operational requirements (deployment checklist)
+
+These are required before Phase 2 code runs anywhere customers can reach it.
+
+| Requirement | Detail |
+|---|---|
+| **External uptime monitor (mandatory)** | A hosted monitor outside KOVA's servers (any uptime service) polls `GET /api/v1/health/ops` every minute and alerts through a channel that does not use KOVA's email: SMS, phone push, or a chat app. Owner chooses the service at deployment |
+| What `/health/ops` reports | `outboxFailed` (count of `FAILED` events), `outboxOldestDueMinutes` (oldest `PENDING` or lease-expired `SENDING` event), `expiredHoldsWaiting` (unpaid orders past `reserved_until` not yet tidied). Answers **503** when `outboxFailed > 0` or `outboxOldestDueMinutes > 15`, else 200. Thresholds are settings |
+| Who can call it | Requires header `X-Monitor-Token` matching `MONITOR_TOKEN` (counts are operational data, not public). Rate-limited by the `GLOBAL` policy |
+| Separate from readiness | `/health/ready` stays as is for the load balancer (database and Redis only). Email trouble must not take instances out of service |
+| Secondary signals | Error-level logs (`outbox.failed`, `outbox.lease_lost`), `audit_events` rows, the daily owner email. None of these is relied on to report an email outage |
+| Email provider | Must support a send timeout; preferably idempotency keys (the event id is passed) to suppress duplicate sends |

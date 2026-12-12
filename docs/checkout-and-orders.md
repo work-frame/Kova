@@ -1,7 +1,9 @@
 # Checkout and orders (Phase 2): design proposal
 
-**Status: proposal for review. No code written, no migration generated or applied.**
-Prepared 2026-12-12 after Phase 1 acceptance (commit `7beee8e`, 140 tests).
+**Status: proposal for review (revision 2). No code written, no migration generated or applied.**
+Prepared 2026-12-12 after Phase 1 acceptance (commit `7beee8e`, 140 tests). Revision 2 adds the owner's preliminary
+answers (section 16), a transactional outbox for email (section 2a), transaction boundaries, cleanup-job
+coordination across instances, and inline addresses with consent.
 
 Settled by the project owner before this proposal:
 
@@ -30,14 +32,17 @@ ONE database transaction
   5. lock variant rows (sorted by id) and reserve stock for 30 minutes
   6. create the order, one store order per store, order items (price snapshots)
   7. remove the ordered lines from the bag
-  8. store the response against the idempotency key
+  8. write an outbox event "order.created" (the email request, not the email)
+  9. store the response against the idempotency key
 COMMIT
       │
       ▼
-after commit: "order received, awaiting payment" email (failure is logged, never rolls back)
+outbox worker (separate, retried): sends "order received, awaiting payment" email
 ```
 
-If any step fails, the whole transaction rolls back: no order, no stock held, no coupon use, bag unchanged.
+If any step fails, the whole transaction rolls back: no order, no stock held, no coupon use, no outbox event, bag
+unchanged. Database work is all-or-nothing; work outside the database (email) is driven from the committed outbox
+row, never done inside the transaction (section 2a).
 
 ## 2. Transaction flow in detail
 
@@ -55,7 +60,7 @@ Settings inside the transaction: `SET LOCAL lock_timeout = '5s'`, `SET LOCAL sta
 
 | Step | What happens | Refuses with |
 |---|---|---|
-| 0. Request checks | Body strict (Zod). `Idempotency-Key` header is a UUID. `addressId` belongs to the customer (404 otherwise) | 422, 404 |
+| 0. Request checks | Body strict (Zod). `Idempotency-Key` header is a UUID. Either `addressId` (must belong to the customer, 404 otherwise) or an inline `address` validated by the same schema as the address book | 422, 404 |
 | 1. Idempotency | `INSERT ... ON CONFLICT DO NOTHING` (section 6) | stored response, or 422 `IDEMPOTENCY_KEY_REUSED` |
 | 2. Lock bag | `SELECT ... FROM carts WHERE user_id = $1 FOR UPDATE` | 422 `BAG_EMPTY` |
 | 3. Revalidate | Same code as `GET /bag` (one function, so preview and checkout can't drift): every line must be `ok` (no sold-out, unavailable, short stock or unacknowledged price change); delivery method valid for the address (zone, and states for same-day Lagos); address country matches the bag destination | 409 `BAG_NEEDS_ATTENTION` (with the fresh bag), 409 `DESTINATION_CHANGED`, 422 `DELIVERY_METHOD_UNAVAILABLE` |
@@ -64,13 +69,43 @@ Settings inside the transaction: `SET LOCAL lock_timeout = '5s'`, `SET LOCAL sta
 | 5. Stock | Lock variant rows in id order, compute available, insert reservations (section 4) | 409 `OUT_OF_STOCK` (with the fresh bag) |
 | 6. Create order | `orders`, `seller_orders`, `order_items`, first `order_events` row | constraint errors = 500 (bug, logged) |
 | 7. Bag | Delete the ordered lines and clear the coupon | |
-| 8. Save result | Store response status and body on the idempotency row | |
-
-After commit: send the email; on failure log it with the order number. The order is unaffected.
+| 7b. Address book | Only if the customer ticked "save this address": insert it into `addresses` (same transaction) | |
+| 8. Outbox | Insert `outbox_events` row `order.created` with the order id | |
+| 9. Save result | Store response status and body on the idempotency row | |
 
 **Retries.** Deadlock (`40P01`), serialization failure (`40001`) or lock timeout (`55P03`) roll the transaction back.
 The server retries the whole transaction up to 3 times with 50 to 200 ms random waits, then answers
 503 `CHECKOUT_BUSY` with `Retry-After: 2`. Retrying is safe because nothing from a rolled-back attempt survives.
+
+## 2a. Transaction boundaries and post-commit work
+
+| Inside the checkout transaction (all or nothing) | Outside it |
+|---|---|
+| Idempotency claim and stored response | Rate-limit counter in Redis (checked before the transaction; not refunded on failure, by design) |
+| Bag lock, revalidation, removal of ordered lines | Email delivery (outbox worker) |
+| Coupon redemption reservation | Logging |
+| Stock reservations | |
+| Order, store orders, items, timeline event | |
+| Optional address-book save | |
+| Outbox event row | |
+
+**Transactional outbox.** A new table `outbox_events (id, type, aggregate_id, payload jsonb, status PENDING | SENT |
+FAILED, attempts, next_attempt_at, last_error, created_at, sent_at)`. Checkout, cancellation and hold expiry each
+insert their event in the same transaction as the change it describes. So an email request exists **if and only if**
+the order change committed: no email for a rolled-back order, no lost email for a committed one.
+
+The outbox worker runs in the same background loop as hold cleanup (section 10):
+
+- claims up to 50 due rows with `FOR UPDATE SKIP LOCKED`, sends, marks `SENT`;
+- on failure: `attempts + 1`, `next_attempt_at` backs off (1 min, 5 min, 30 min, 2 h, 6 h), `last_error` kept;
+- after 8 attempts: `FAILED`, logged as an error for the admin phase to surface and resend;
+- **delivery is at least once.** If the process dies after the mail server accepted a message but before the row is
+  marked `SENT`, the customer can get the email twice. That is the accepted trade-off (a missing order email is
+  worse than a duplicate). The event id goes in the email's `Message-ID` header, so mail clients can thread
+  duplicates together.
+
+The same outbox carries later side effects (seller "new order" notices, payment confirmations), so none of them is
+ever sent from inside a transaction.
 
 ## 3. Rules the bag already enforces, reused at checkout
 
@@ -187,7 +222,7 @@ Second guard: `orders` keeps its unique `(user_id, idempotency_key)`.
 Third guard: checkout removes the ordered lines from the bag. A second checkout with a **new** key (a bug in the
 client) finds an empty bag and gets 422 `BAG_EMPTY` instead of creating a second order.
 
-`request_hash` = SHA-256 of the canonical request body (`addressId`, `expectedTotal`).
+`request_hash` = SHA-256 of the canonical request body (address id or inline address, `saveAddress`, `expectedTotal`).
 
 ## 7. Customer order and store orders
 
@@ -256,7 +291,7 @@ Cancelling an unpaid order, in one transaction, with the order row locked:
 1. Order → `CANCELLED` (`cancel_reason = 'customer'`), store orders → `CANCELLED`.
 2. Its `ACTIVE` reservations → `RELEASED` (stock becomes available immediately).
 3. Its `RESERVED` coupon redemption → `RELEASED` (the use is returned).
-4. Timeline event added.
+4. Timeline event and outbox event `order.cancelled` added.
 
 Paid orders can't be cancelled by the customer in Phase 2 (409 `ORDER_ALREADY_PAID`); refunds and post-payment
 cancellation arrive with payments.
@@ -274,16 +309,23 @@ Status shown to the storefront (the frontend `OrderStatus` type gains `awaiting_
 | `SHIPPED`, `DELIVERED` | `shipped`, `delivered` |
 | `CANCELLED` (any reason), `REFUNDED` | `cancelled` |
 
-## 10. Releasing expired holds
+## 10. Releasing expired holds (and running the outbox)
 
 Correctness never depends on this job (section 4): expired holds stop counting immediately. The job tidies up:
 
-- Runs inside the API process every 60 seconds. Only one instance works at a time: `pg_try_advisory_lock`. No new
-  infrastructure.
+- Runs inside the API process every 60 seconds. No new infrastructure.
+- **Coordination across several API instances**, two layers, both in the shared Postgres:
+  1. Each run opens a transaction and calls `pg_try_advisory_xact_lock(<cleanup key>)`. Only one instance gets it;
+     the others skip this run. The transaction-scoped form is used on purpose: a session lock would stick to one
+     pooled connection and could outlive a crashed run.
+  2. Each order and outbox row is claimed with `FOR UPDATE SKIP LOCKED`, so even if two runs did overlap they
+     could never process the same order or send the same event twice in parallel.
+  A crashed instance releases its lock automatically when its connection closes.
 - Picks up to 100 orders `WHERE status = 'PENDING_PAYMENT' AND reserved_until < now()` with
   `FOR UPDATE SKIP LOCKED` (never blocks a customer's request on the same order).
 - Each order expires in its own transaction: order and store orders → `CANCELLED` with
-  `cancel_reason = 'payment_timeout'`, reservations → `RELEASED`, coupon → `RELEASED`, timeline event.
+  `cancel_reason = 'payment_timeout'`, reservations → `RELEASED`, coupon → `RELEASED`, timeline event, outbox
+  event `order.expired`.
 - Also deletes `idempotency_keys` past `expires_at`.
 - A crash part-way loses nothing: finished orders are committed, the rest are picked up next minute.
 - Reading an expired order (`GET /orders/...`) expires it on the spot using the same function, so the customer
@@ -354,6 +396,17 @@ ALTER TABLE order_items ADD COLUMN color_hex text;
 
 ALTER TABLE shipping_rates ADD COLUMN allowed_states text[];   -- NULL = everywhere in the zone; same-day = {'Lagos'}
 
+CREATE TYPE outbox_status AS ENUM ('PENDING', 'SENT', 'FAILED');
+CREATE TABLE outbox_events (
+  id uuid PRIMARY KEY, type text NOT NULL, aggregate_id uuid NOT NULL, payload jsonb NOT NULL,
+  status outbox_status NOT NULL DEFAULT 'PENDING', attempts integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NOT NULL DEFAULT now(), last_error text, created_at timestamptz NOT NULL, sent_at timestamptz
+);
+CREATE INDEX outbox_events_due_idx ON outbox_events (next_attempt_at) WHERE status = 'PENDING';
+
+-- hard ceiling backstop for the configurable unit-price cap (section 12)
+ALTER TABLE product_variants ADD CONSTRAINT product_variants_price_ceiling CHECK (price_kobo <= 100000000000);
+
 -- deferred constraint trigger: order totals = sums of store orders; store subtotal = sum of items
 CREATE FUNCTION check_order_totals() ...;  CREATE CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED ...;
 ```
@@ -367,9 +420,11 @@ dropped. The written reverse SQL goes in the migration notes, though production 
 
 - Drizzle `bigint(..., { mode: 'number' })`: Postgres sends `int8` as text; Drizzle turns it into a JS number.
 - JS numbers are exact for whole numbers up to 9,007,199,254,740,991 kobo (about ₦90 trillion).
-- Largest possible order: 50 lines × 10 units × a unit-price cap. With a proposed cap of **₦50 million per unit**
-  (enforced when stores set prices, and by a CHECK constraint) the largest order is ₦25 billion =
-  2.5 × 10¹² kobo, 3,600 times below the safe limit. All arithmetic stays exact integers.
+- Largest possible order: 50 lines × 10 units × the unit-price cap. The cap is a platform setting,
+  `MAX_UNIT_PRICE_KOBO`, initially **₦50 million**, enforced wherever prices are set. A database CHECK at a fixed
+  ceiling of ₦1 billion per unit backstops it; raising the setting never needs a migration below that ceiling.
+  At the ceiling the largest order is ₦500 billion = 5 × 10¹³ kobo, still 180 times below the safe limit; at the
+  initial cap it is ₦25 billion, 3,600 times below. All arithmetic stays exact integers.
 - `sum()` of `bigint` columns returns `numeric` (text). Every aggregate is cast in SQL (`::bigint`) and read through
   one helper, `koboFromDb()`, that throws if a value is not a safe integer.
 - `toNaira(kobo)` (`kobo / 100`) is only used to build responses. Any naira value coming in (`expectedTotal`,
@@ -389,8 +444,9 @@ dropped. The written reverse SQL goes in the migration notes, though production 
 | Commit succeeded but the response never reached the browser | Client retries with the same key and gets the same order |
 | Two tabs submit at once (same key) | One creates the order; the other waits, then receives the same order |
 | Two tabs submit at once (different keys) | One creates the order; the other finds the bag empty: 422 `BAG_EMPTY` |
-| Email fails after commit | Logged with the order number; order unaffected |
-| Server crashes right after commit | Order exists; email not sent (a resend action can come with the admin phase) |
+| Email fails after commit | Outbox retries with back-off; after 8 attempts marked `FAILED` and logged |
+| Server crashes right after commit | Order and its outbox event are committed; the worker sends the email on its next run |
+| Server crashes after sending, before marking sent | Email sent twice (at-least-once delivery, accepted) |
 | Cleanup job crashes mid-batch | Finished orders committed; the rest picked up next run. Correctness unaffected |
 | Store suspended between bag and checkout | Line becomes `unavailable`; checkout refuses with the fresh bag |
 | Address outside Lagos with same-day delivery | 422 `DELIVERY_METHOD_UNAVAILABLE` |
@@ -400,7 +456,7 @@ dropped. The written reverse SQL goes in the migration notes, though production 
 
 | Method | Path | Body | Success |
 |---|---|---|---|
-| POST | `/checkout` | header `Idempotency-Key`; `{ addressId, expectedTotal }` | 201 order (or the saved response for a repeated key) |
+| POST | `/checkout` | header `Idempotency-Key`; `{ addressId, expectedTotal }` or `{ address, saveAddress, expectedTotal }` | 201 order (or the saved response for a repeated key) |
 | GET | `/orders` | `?page&pageSize` | 200 list |
 | GET | `/orders/:orderNumber` | | 200 order |
 | POST | `/orders/:orderNumber/cancel` | | 200 cancelled order |
@@ -410,8 +466,10 @@ Everything else (items, prices, coupon, delivery method, destination) comes from
 `CheckoutSubmissionPayload` sends items and payment fields. The API rejects those fields (strict body) instead of
 quietly ignoring them, and the storefront switches to this smaller body during integration.
 
-New-address checkout: the storefront saves the address first (`POST /account/addresses`, already built), then checks
-out with its id. One way in, so address validation lives in one place.
+New address at checkout (owner answer Q7): the customer is asked whether to save it. `saveAddress: true` adds it to
+the address book inside the checkout transaction; `false` stores it only on the order. Both paths use the address
+book's validation schema, so the rules live in one place. `saveAddress` has no default: the storefront must send
+the customer's choice.
 
 Rate limits: `CHECKOUT` (exists, 10 per 10 minutes per account) on `/checkout`; `ACCOUNT_WRITE` on cancel and reorder.
 
@@ -434,6 +492,9 @@ Error codes: `BAG_EMPTY`, `BAG_NEEDS_ATTENTION`, `TOTAL_CHANGED`, `DESTINATION_C
 expired coupon reservation stops counting; the cleanup job releases and cancels; job run twice changes nothing;
 `SKIP LOCKED` doesn't block a customer request; reading an expired order expires it.
 
+**Outbox:** an event exists only when the order committed (rolled-back checkout leaves none); failed sends back off
+and retry; 8 failures mark `FAILED`; two workers never claim the same event; cancel and expiry write their events.
+
 **Money:** store orders sum to the order (and the deferred trigger rejects a forced mismatch); discount split and VAT
 per store match the bag; an order above ₦21.4 million stores and reads back exactly; `koboFromDb` rejects an unsafe
 value; `expectedTotal` mismatch refused.
@@ -447,14 +508,14 @@ store ids, commission or other customers' data in responses.
 
 **Regression:** all 140 existing tests keep passing; bag and catalogue tests gain held-stock cases.
 
-## 16. Open questions for the owner
+## 16. Owner decisions (preliminary, 2026-12-12; final approval pending the reviewer's read of this document)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| Q1 | Remove ordered lines from the bag at checkout? | **Yes.** Stops duplicate orders from a second key; "reorder" brings items back if payment lapses |
-| Q2 | Require `expectedTotal` on checkout? | **Yes.** The customer is never charged an amount they didn't see |
-| Q3 | Unit price cap for stores? | **₦50 million per unit** (adjustable setting plus CHECK constraint) |
-| Q4 | `commission_kobo` left empty until the payments phase? | **Yes.** Rate is snapshotted now; amounts are computed with the funding rules later |
-| Q5 | Payment arrives after the hold expired (payments phase) | Re-hold the stock if still available, otherwise refund automatically. Decide in the payments phase |
-| Q6 | Cleanup job inside the API process? | **Yes** for now (advisory lock, no new infrastructure); move to a separate worker if traffic needs it |
-| Q7 | New address at checkout | **Save to the address book first**, then check out with its id |
+| Q1 | Remove ordered lines from the bag at checkout? | **Yes, only after the order is created.** Removal is a step inside the checkout transaction, so a failed checkout leaves the bag untouched |
+| Q2 | Require `expectedTotal`? | **Yes.** A changed total is refused with 409 `TOTAL_CHANGED` and the full updated breakdown (the fresh bag) |
+| Q3 | Unit price cap | **₦50 million initially, configurable by the platform** (`MAX_UNIT_PRICE_KOBO`), with a ₦1 billion database ceiling as backstop |
+| Q4 | `commission_kobo` | **Left empty.** No commission is calculated until the commission model is approved; only the store's rate is recorded |
+| Q5 | Payment after the hold expired | **Deferred to the payments phase, and a required entry condition for it**: payment integration can't start until this is designed and approved |
+| Q6 | Cleanup job inside the API | **Yes, initially**, with distributed coordination: transaction-scoped advisory lock plus `SKIP LOCKED` row claims (section 10) |
+| Q7 | New address at checkout | **Save to the address book only with the customer's consent** (`saveAddress`, no default). Otherwise kept on the order only |

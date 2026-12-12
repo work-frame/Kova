@@ -33,6 +33,10 @@ const EnvSchema = z.object({
   COOKIE_DOMAIN: z.string().optional(),
   /** Set to "true" only in automated tests that need to bypass Redis rate limits */
   RATE_LIMITS_DISABLED: z.enum(['true', 'false']).default('false'),
+  /** VAT in basis points (750 = 7.5%). Provisional: confirm against current Nigerian tax rules before launch. */
+  VAT_RATE_BPS: z.coerce.number().int().min(0).max(5000).default(750),
+  /** Whether delivery charges carry VAT. Provisional, same review. */
+  VAT_ON_DELIVERY: z.enum(['true', 'false']).default('false'),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().default(1025),
   MAIL_FROM: z.string().default('KOVA <no-reply@kova.ng>'),

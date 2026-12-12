@@ -27,10 +27,10 @@ Scope: the KOVA marketplace API (`backend/`). Companion docs: [session-managemen
 | IDOR (other customers' data) | Every query scoped by `user_id`; foreign ids return 404 | account, orders services |
 | Request flooding | Redis-backed limits per IP / per account; body size 100 KB | `middleware/rateLimit.ts` |
 | Spoofed client IP | `trust proxy` only for configured proxies (`TRUST_PROXY`); never `true` | `config/env.ts` |
-| Price manipulation | Prices read from the database at bag, checkout and order time | cart, checkout (next phases) |
+| Price manipulation | Prices read from the database on every bag read; strict bodies reject price/total fields; price changes must be acknowledged against the live price | `bag/bag.service.ts`, checkout (next) |
 | Inventory races | Conditional `UPDATE ... WHERE stock >= n` in one transaction; `CHECK (stock >= 0)` | checkout (next), schema |
 | Duplicate orders / payments | `Idempotency-Key` + `idempotency_keys` table; unique `(user, key)` on orders; one open payment per order (partial unique index) | schema, checkout/payments |
-| Coupon abuse | Per-user and global limits; atomic reservation in `coupon_redemptions`; released on cancel/expiry | checkout (next) |
+| Coupon abuse | Bag preview never redeems; per-user and global limits checked; 10 attempts per 10 min; store coupons only discount that store; atomic reservation at checkout | `bag/bag.service.ts`, checkout (next) |
 | Forged / replayed webhooks | HMAC signature check (constant time); unique `(provider, event_id)`; re-verify with provider API before marking paid | payments (last phase) |
 | Seller overreach | Sellers only see their own products and their own `seller_orders`; admin approves stores and products | seller module |
 | Admin account takeover | Shorter sessions (8 h, max 3); **TOTP MFA required before production launch** (roadmap) | auth, admin |

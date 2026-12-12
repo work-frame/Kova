@@ -39,6 +39,8 @@ export const authTokenTypeEnum = pgEnum('auth_token_type', ['REFRESH', 'PASSWORD
 export const sellerStatusEnum = pgEnum('seller_status', ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED']);
 export const productStatusEnum = pgEnum('product_status', ['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'REJECTED', 'ARCHIVED']);
 export const couponTypeEnum = pgEnum('coupon_type', ['PERCENT', 'FIXED']);
+/** Who pays for a discount. Recorded now; payout maths is built in the payments phase. */
+export const couponFundingEnum = pgEnum('coupon_funding', ['PLATFORM', 'SELLER', 'SHARED']);
 export const shippingZoneEnum = pgEnum('shipping_zone', ['DOMESTIC', 'INTERNATIONAL']);
 export const orderStatusEnum = pgEnum('order_status', [
   'PENDING_PAYMENT', 'PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED',
@@ -373,11 +375,19 @@ export const cartItems = pgTable(
     cartId: uuid('cart_id').notNull().references(() => carts.id, { onDelete: 'cascade' }),
     variantId: uuid('variant_id').notNull().references(() => productVariants.id, { onDelete: 'cascade' }),
     quantity: integer('quantity').notNull(),
+    /**
+     * Unit price the customer last accepted. Written ONLY when the line is created and when the customer
+     * acknowledges a change. Reads and quantity edits never touch it, so a change can't disappear unseen.
+     */
+    priceSeenKobo: integer('price_seen_kobo'),
     createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('cart_items_cart_variant_idx').on(t.cartId, t.variantId),
+    // Same limit as STORE.maxQtyPerLine. Changing the business rule means a new migration.
     check('cart_items_qty_pos', sql`${t.quantity} > 0`),
+    check('cart_items_qty_max', sql`${t.quantity} <= 10`),
   ],
 );
 
@@ -406,8 +416,18 @@ export const coupons = pgTable('coupons', {
   startsAt: timestamp('starts_at', { withTimezone: true }),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   isActive: boolean('is_active').notNull().default(true),
+  /** Who absorbs the discount. Existing coupons are KOVA-funded. */
+  fundedBy: couponFundingEnum('funded_by').notNull().default('PLATFORM'),
+  /** Set = the coupon only discounts this store's items. Required for SELLER and SHARED funding. */
+  sellerId: uuid('seller_id').references(() => sellers.id, { onDelete: 'restrict' }),
+  /** SHARED only: KOVA's part of the discount in basis points (5000 = half). The store pays the rest. */
+  platformShareBps: integer('platform_share_bps'),
   createdAt: createdAt(),
-});
+}, (t) => [
+  check('coupons_funding_scope', sql`${t.fundedBy} = 'PLATFORM' OR ${t.sellerId} IS NOT NULL`),
+  check('coupons_shared_split', sql`(${t.fundedBy} = 'SHARED') = (${t.platformShareBps} IS NOT NULL)`),
+  check('coupons_shared_range', sql`${t.platformShareBps} IS NULL OR ${t.platformShareBps} BETWEEN 1 AND 9999`),
+]);
 
 /** Coupon use per order. Reserved at checkout, confirmed on payment, released if the order is cancelled or expires. */
 export const couponRedemptions = pgTable(

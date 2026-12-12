@@ -17,6 +17,8 @@ const defaults = {
   ACCOUNT_WRITE: { max: 30, windowSeconds: 60, key: 'user' },
   BROWSE: { max: 120, windowSeconds: 60, key: 'user' },
   CART: { max: 60, windowSeconds: 60, key: 'user' },
+  /** Coupon attempts: stops guessing codes through the bag */
+  COUPON_APPLY: { max: 10, windowSeconds: 600, key: 'user' },
   CHECKOUT: { max: 10, windowSeconds: 10 * 60, key: 'user' },
   PAYMENT_INIT: { max: 10, windowSeconds: 10 * 60, key: 'user' },
   SELLER_WRITE: { max: 60, windowSeconds: 60, key: 'user' },

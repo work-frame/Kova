@@ -34,7 +34,8 @@ Override any policy with `RATE_LIMIT_<NAME>="<max>/<windowSeconds>"`. Responses 
 | REFRESH | IP | 30 / 5 min | `/auth/refresh` |
 | ACCOUNT_WRITE | user | 30 / 1 min | profile, password, sessions, addresses |
 | BROWSE | IP | 120 / 1 min | `/categories`, `/products/*`, `/home` (public, no sign-in) |
-| CART | user | 60 / 1 min | bag changes (next phase) |
+| CART | user | 60 / 1 min | bag and wishlist changes |
+| COUPON_APPLY | user | 10 / 10 min | `PUT /bag/coupon` (stops guessing codes) |
 | CHECKOUT | user | 10 / 10 min | checkout (next phase) |
 | PAYMENT_INIT | user | 10 / 10 min | payment start (payments phase) |
 | SELLER_WRITE | user | 60 / 1 min | seller portal writes |

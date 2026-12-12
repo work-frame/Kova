@@ -17,8 +17,9 @@ Approved stores list products, admins review them, and signed-in customers buy t
 | Sign-up, sign-in, sessions, password reset, email verification | API done |
 | Profile, address book, signed-in devices | API done |
 | Catalogue: categories, products, filters, reviews, home | API done |
-| Bag and wishlist | Next |
-| Checkout and orders, seller portal, admin portal | Planned |
+| Bag and wishlist (multi-store) | API done, awaiting review |
+| Checkout and orders | Next, after Phase 1 review |
+| Seller portal, admin portal | Planned |
 | Connect storefront to the API | Planned |
 | Payments (Paystack or Flutterwave) | Last |
 
@@ -79,8 +80,8 @@ cd backend
 npm test
 ```
 
-105 integration tests run against a separate `kova_test` database and Redis database 15, so your development data is never touched.
-They cover sign-in abuse limits, session theft detection, CSRF, mass assignment, access to other customers' data, catalogue visibility, and the database rules that block duplicate orders, payments and webhooks.
+140 tests run against a separate `kova_test` database and Redis database 15, so your development data is never touched.
+They cover sign-in abuse limits, session theft detection, CSRF, mass assignment, access to other customers' data, catalogue visibility, multi-store bag totals, VAT, delivery, coupon previews, price-change notices, and the database rules that block duplicate orders, payments and webhooks.
 
 ## Project layout
 
@@ -97,7 +98,7 @@ Kova/
 │   │   ├── config/          Environment checks, rate limits, store settings
 │   │   ├── db/              Schema, migrations runner, seed
 │   │   ├── middleware/      Auth, CSRF, rate limiting, errors
-│   │   ├── modules/         auth, account, catalogue, health
+│   │   ├── modules/         auth, account, catalogue, bag (bag + wishlist), health
 │   │   └── shared/          Logger, money, mailer, Redis, helpers
 │   ├── drizzle/             SQL migrations (committed, applied in order)
 │   └── tests/               Integration tests (Vitest + Supertest)
@@ -115,6 +116,8 @@ All responses use `{ data, meta }`. Errors use `{ code, message, status, fieldEr
 | Auth | `POST /auth/register`, `/login`, `/refresh`, `/logout`, `/logout-all`, `/forgot-password`, `/reset-password`, `/verify-email`, `/resend-verification`; `GET /auth/me` |
 | Account | `GET/PATCH /account/profile`, `POST /account/change-password`, `GET /account/sessions`, `DELETE /account/sessions/:id`, address book under `/account/addresses` |
 | Catalogue | `GET /categories`, `/products`, `/products/filters`, `/products/:slug`, `/products/:slug/related`, `/products/:slug/reviews`, `/home` |
+| Bag | `GET/DELETE /bag`, `POST /bag/items`, `PATCH/DELETE /bag/items/:id`, `PUT /bag/delivery`, `PUT/DELETE /bag/coupon`, `POST /bag/acknowledge-prices` |
+| Wishlist | `GET/POST /wishlist`, `DELETE /wishlist/:productId` |
 | Health | `GET /health`, `/health/ready` |
 
 Full request and response details are in the Swagger docs at `/api/docs`.
@@ -137,5 +140,6 @@ Details: [security architecture](docs/security-architecture.md), [sessions](docs
 | [docs/security-architecture.md](docs/security-architecture.md) | Threats and the control for each |
 | [docs/session-management.md](docs/session-management.md) | Token lifecycle, cookies, concurrent tabs |
 | [docs/api-protection.md](docs/api-protection.md) | Middleware order, rate-limit table, proxies, idempotency |
+| [docs/bag-and-wishlist.md](docs/bag-and-wishlist.md) | Multi-store bag rules, VAT and delivery maths, coupon funding |
 | [docs/adr/](docs/adr/) | Decision records: Drizzle over Prisma, marketplace model, security design |
 | [backend/README.md](backend/README.md) | API scripts and environment variables |

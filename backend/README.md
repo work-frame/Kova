@@ -42,6 +42,7 @@ Startup checks every value and refuses unsafe production settings.
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing, 32+ random characters | `openssl rand -hex 32` |
 | `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | Outgoing email (Mailpit locally) | `localhost`, `1025` |
 | `RATE_LIMIT_<NAME>` | Override one limit as `max/windowSeconds`, e.g. `RATE_LIMIT_BROWSE=300/60` | unset |
+| `VAT_RATE_BPS`, `VAT_ON_DELIVERY` | VAT rate (750 = 7.5%) and whether delivery is taxed. Provisional until tax review | `750`, `false` |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Development admin account | any |
 
 See [docs/security-architecture.md](../docs/security-architecture.md) for the production rules.
@@ -53,4 +54,5 @@ See [docs/security-architecture.md](../docs/security-architecture.md) for the pr
 | `auth` | Register, sign in, refresh, sign out, password reset, email verification |
 | `account` | Profile, password change, signed-in devices, address book |
 | `catalogue` | Categories, product list with filters, product detail, related, reviews, home highlights |
+| `bag` | Multi-store bag with live prices and stock, delivery, coupon preview, price-change notices; wishlist |
 | `health` | Liveness and readiness |

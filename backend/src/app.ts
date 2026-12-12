@@ -12,6 +12,7 @@ import { healthRouter } from './modules/health/health.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { accountRouter } from './modules/account/account.routes.js';
 import { catalogueRouter } from './modules/catalogue/catalogue.routes.js';
+import { bagRouter } from './modules/bag/bag.routes.js';
 import { limit } from './middleware/rateLimit.js';
 import { CLIENT_HEADER } from './middleware/csrf.js';
 import { openApiDocument } from './docs/openapi.js';
@@ -53,6 +54,7 @@ export function createApp() {
   api.use(authRouter);
   api.use(accountRouter);
   api.use(catalogueRouter);
+  api.use(bagRouter);
   app.use('/api/v1', api);
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));

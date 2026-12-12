@@ -92,6 +92,13 @@ export async function listProducts(q: ListProductsQuery) {
   return { items: await loadProducts(rows.map((r) => r.id)), total, page, pageSize: q.pageSize, totalPages };
 }
 
+/** Which of these product ids are currently public (used by the wishlist and bag). */
+export async function visibleProductIds(ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const rows = await base().where(and(visible(), inArray(s.products.id, ids)));
+  return new Set(rows.map((r) => r.id));
+}
+
 export async function getProduct(slug: string) {
   const [row] = await base().where(and(visible(), eq(s.products.slug, slug)));
   if (!row) throw new AppError(404, 'PRODUCT_NOT_FOUND', 'The requested product could not be found.');

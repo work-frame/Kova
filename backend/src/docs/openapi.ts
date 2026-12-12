@@ -5,7 +5,7 @@ export const openApiDocument = {
   openapi: '3.1.0',
   info: {
     title: 'KOVA Marketplace API',
-    version: '0.3.0',
+    version: '0.4.0',
     description: 'Buyers, sellers and admin for the KOVA marketplace. Amounts are in naira (NGN).',
   },
   servers: [{ url: '/api/v1' }],
@@ -94,6 +94,34 @@ export const openApiDocument = {
     },
     '/home': {
       get: { tags: ['Catalogue'], summary: 'Home highlights: featured, trending, best sellers', responses: { 200: { description: 'OK' }, 404: { description: 'Not found' }, 422: { description: 'Invalid filters' }, 429: { description: 'Rate limited (see Retry-After)' } } },
+    },
+    '/bag': {
+      get: { tags: ['Bag'], summary: 'Your bag: items with status, store groups, delivery, coupon preview, totals', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+      delete: { tags: ['Bag'], summary: 'Empty the bag', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/bag/items': {
+      post: { tags: ['Bag'], summary: 'Add a variant { variantId, quantity } (no stock reserved)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/bag/items/{id}': {
+      patch: { tags: ['Bag'], summary: 'Set quantity { quantity } (1 to 10, within stock)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+      delete: { tags: ['Bag'], summary: 'Remove a line', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/bag/delivery': {
+      put: { tags: ['Bag'], summary: 'Set { country?, method? }', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/bag/coupon': {
+      put: { tags: ['Bag'], summary: 'Preview a coupon { code } (nothing is redeemed)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+      delete: { tags: ['Bag'], summary: 'Remove the coupon', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/bag/acknowledge-prices': {
+      post: { tags: ['Bag'], summary: 'Accept changed prices { items: [{ itemId, unitPrice }] } where they still match', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/wishlist': {
+      get: { tags: ['Wishlist'], summary: 'Your wishlist', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+      post: { tags: ['Wishlist'], summary: 'Add { productId } (201 new, 200 already there)', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
+    },
+    '/wishlist/{productId}': {
+      delete: { tags: ['Wishlist'], summary: 'Remove a product', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
     },
   },
   components: {

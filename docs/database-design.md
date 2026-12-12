@@ -69,7 +69,9 @@ per user). Seller payout and admin MFA tables arrive in their phases.
 
 Migrations: `0000_init` (catalogue, shopping, orders), `0001_security_sessions` (sessions, audit, idempotency,
 coupon redemptions, payments, webhook events), `0002_catalogue` (product model code `products.sku`, category
-`eyebrow`, admin merchandising flags `is_trending` / `is_best_seller`, index on `products.created_at`).
+`eyebrow`, admin merchandising flags `is_trending` / `is_best_seller`, index on `products.created_at`), `0003_bag` (`cart_items.price_seen_kobo` and `updated_at`, quantity 1 to 10 check;
+`coupons.funded_by` (PLATFORM, SELLER, SHARED), `seller_id`, `platform_share_bps` with consistency checks). See
+[bag-and-wishlist.md](bag-and-wishlist.md).
 
 **Catalogue visibility rule** (enforced in one place, `catalogue.service.ts`): a product is public only when its
 status is ACTIVE, its seller is APPROVED and it has at least one active variant. Public stock is capped at 10 so

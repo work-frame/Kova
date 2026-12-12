@@ -1,6 +1,6 @@
 # Checkout and orders (Phase 2): design proposal
 
-**Status: proposal for review (revision 2). No code written, no migration generated or applied.**
+**Status: proposal for review (revision 2.1: failed-event alerting, inspection and retry; duplicate-email limits). No code written, no migration generated or applied.**
 Prepared 2026-12-12 after Phase 1 acceptance (commit `7beee8e`, 140 tests). Revision 2 adds the owner's preliminary
 answers (section 16), a transactional outbox for email (section 2a), transaction boundaries, cleanup-job
 coordination across instances, and inline addresses with consent.
@@ -98,11 +98,34 @@ The outbox worker runs in the same background loop as hold cleanup (section 10):
 
 - claims up to 50 due rows with `FOR UPDATE SKIP LOCKED`, sends, marks `SENT`;
 - on failure: `attempts + 1`, `next_attempt_at` backs off (1 min, 5 min, 30 min, 2 h, 6 h), `last_error` kept;
-- after 8 attempts: `FAILED`, logged as an error for the admin phase to surface and resend;
-- **delivery is at least once.** If the process dies after the mail server accepted a message but before the row is
-  marked `SENT`, the customer can get the email twice. That is the accepted trade-off (a missing order email is
-  worse than a duplicate). The event id goes in the email's `Message-ID` header, so mail clients can thread
-  duplicates together.
+- after 8 attempts (about 9 hours of retrying): `FAILED`. Nothing is dropped; the row stays with its payload,
+  attempt count and last error.
+
+**When an event fails for good (alert, inspect, retry):**
+
+| Need | Phase 2 (before the admin screens exist) | Admin phase |
+|---|---|---|
+| Alert | The worker logs `outbox.failed` at error level with event id, type and order number, and writes an `audit_events` row. `GET /health/ready` reports `outboxFailed` and `outboxOldestPendingMinutes`, so uptime monitoring can alert when either is above zero or above a threshold. Once a day, if any events are `FAILED`, an alert email goes to the store owner address (`OWNER_ALERT_EMAIL`) | Dashboard badge with the failed count |
+| Inspect | `npm run outbox:list -- --status FAILED` prints id, type, order number, attempts, last error, created time | Admin list with filters and the full payload |
+| Retry | `npm run outbox:retry -- <eventId>` or `-- --all-failed` resets the row to `PENDING`, `attempts = 0`, due now; the action is written to `audit_events` | Retry button per event and in bulk |
+| Discard | Not offered: failed events are kept as a record | Admin can mark one "resolved manually" with a note |
+
+If mail delivery itself is down, the daily alert email may fail too. That's why the health endpoint is the primary
+alert: it doesn't depend on email.
+
+**Duplicate emails: what can and can't be prevented.**
+
+- Two workers can never send the same event at the same time: claiming uses `FOR UPDATE SKIP LOCKED` inside the
+  sending transaction.
+- That does **not** close the crash window. The mail server can accept a message and the process can die before
+  `SENT` is committed; on restart the event is still `PENDING` and is sent again. No database technique removes this
+  window, because the mail server is outside the database.
+- What reduces it: (1) the event id is sent as the message's `Message-ID` header; (2) if the production email
+  provider supports idempotency keys (several transactional providers accept an idempotency header on their send
+  API), the event id is passed as that key, and the provider drops the repeat. The provider is chosen in the
+  deployment phase; this requirement goes on its checklist.
+- Remaining risk without provider support: an occasional duplicate "order received" email after a crash. Accepted
+  as the lesser harm than a missing order email.
 
 The same outbox carries later side effects (seller "new order" notices, payment confirmations), so none of them is
 ever sent from inside a transaction.
@@ -493,7 +516,8 @@ expired coupon reservation stops counting; the cleanup job releases and cancels;
 `SKIP LOCKED` doesn't block a customer request; reading an expired order expires it.
 
 **Outbox:** an event exists only when the order committed (rolled-back checkout leaves none); failed sends back off
-and retry; 8 failures mark `FAILED`; two workers never claim the same event; cancel and expiry write their events.
+and retry; 8 failures mark `FAILED`, write an audit event and show in `/health/ready`; the retry script resets a
+failed event and it sends; a simulated crash after send and before marking re-sends with the same `Message-ID`; two workers never claim the same event; cancel and expiry write their events.
 
 **Money:** store orders sum to the order (and the deferred trigger rejects a forced mismatch); discount split and VAT
 per store match the bag; an order above ₦21.4 million stores and reads back exactly; `koboFromDb` rejects an unsafe

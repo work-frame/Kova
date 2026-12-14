@@ -9,6 +9,7 @@ import {
   ProductSortOption,
 } from '@/types';
 import { productService } from '@/services/productService';
+import { formatCurrency } from '@/utils/format';
 import {
   Breadcrumbs,
   Button,
@@ -17,6 +18,14 @@ import {
   Select,
 } from '@/components/ui';
 import { FilterSidebar, ProductGrid } from '@/components/product';
+
+/** Same wording as the price buttons in the filter sidebar, in naira */
+function priceRangeLabel(min?: number, max?: number): string {
+  if (min != null && max != null) return `${formatCurrency(min)} – ${formatCurrency(max)}`;
+  if (max != null) return `Under ${formatCurrency(max)}`;
+  if (min != null) return `${formatCurrency(min)}+`;
+  return 'Any';
+}
 
 const SORT_OPTIONS = [
   { value: 'featured', label: 'Sort: Featured' },
@@ -241,8 +250,7 @@ export function ShopPage() {
               className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(243,241,234,0.1)] bg-[#111114] px-3 py-1 text-xs font-medium text-[#f3f1ea] hover:border-[#f3f1ea] cursor-pointer"
             >
               <span>
-                Price: {filters.minPrice ? `$${filters.minPrice}` : '$0'} –{' '}
-                {filters.maxPrice ? `$${filters.maxPrice}` : 'Max'}
+                Price: {priceRangeLabel(filters.minPrice, filters.maxPrice)}
               </span>
               <X className="h-3 w-3" />
             </button>

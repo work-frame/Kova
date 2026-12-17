@@ -123,6 +123,9 @@ export const openApiDocument = {
     '/wishlist/{productId}': {
       delete: { tags: ['Wishlist'], summary: 'Remove a product', security: [{ bearerAuth: [] }], responses: { 200: { description: 'OK' }, 401: { description: 'Not signed in' }, 404: { description: 'Not found' }, 409: { description: 'Stock conflict' }, 422: { description: 'Validation or coupon error' }, 429: { description: 'Rate limited' } } },
     },
+    '/health/ops': {
+      get: { tags: ['System'], summary: 'Operations status for the external uptime monitor. Header X-Monitor-Token required. 503 when outbox events are FAILED, an event is overdue more than OPS_OUTBOX_STALE_MINUTES, or unpaid orders sit past their hold more than OPS_EXPIRY_GRACE_MINUTES (cleanup stalled). Separate from /health/ready.', responses: { 200: { description: 'All clear' }, 401: { description: 'Monitor token missing or wrong' }, 429: { description: 'Rate limited' }, 503: { description: 'Alert: see problems[]' } } },
+    },
     '/checkout': {
       post: { tags: ['Orders'], summary: 'Place an order from the bag. Header Idempotency-Key (UUID) required. Body { addressId | address + saveAddress, expectedTotal }. 201 new order, 200 same key repeated, 409 TOTAL_CHANGED / OUT_OF_STOCK / BAG_NEEDS_ATTENTION / DESTINATION_CHANGED / COUPON_* with the fresh bag, 422 BAG_EMPTY / DELIVERY_METHOD_UNAVAILABLE / IDEMPOTENCY_KEY_REQUIRED / IDEMPOTENCY_KEY_REUSED, 503 CHECKOUT_BUSY with Retry-After. Stock is held 30 minutes; no payment is taken yet.', security: [{ bearerAuth: [] }], responses: { 200: { description: 'Order already created with this key' }, 201: { description: 'Order created, awaiting payment' }, 401: { description: 'Not signed in' }, 404: { description: 'Address not found' }, 409: { description: 'Bag changed; body includes the fresh bag' }, 422: { description: 'Validation failed' }, 429: { description: 'Rate limited' }, 503: { description: 'Busy, retry after Retry-After seconds' } } },
     },

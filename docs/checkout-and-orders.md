@@ -1,10 +1,21 @@
 # Checkout and orders (Phase 2): approved design
 
-**Status: APPROVED DESIGN (revision 7), approved by the owner on 2026-12-12 after independent review.**
+**Status: APPROVED DESIGN (revision 7), approved by the owner on 2026-12-12 after independent review. Amendment 7.1 proposed, awaiting approval (below).**
 
 Design approval is not implementation approval, and it does not mean Phase 2 is built, complete or production-ready.
-No Phase 2 code or migration exists yet; implementation starts only on the owner's explicit instruction. The SQL
-checks in section 18 were run on throwaway databases; the implementation must still pass these mandatory gates:
+
+**Implementation status (2026-12-14).** This status block records progress only; it does not change the approval
+status of revision 7 or of amendment 7.1.
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Migration `0004_money_bigint` (gate G6) | Implemented, reviewed, applied on the owner's machine (`9054fc8`) |
+| 2 | Migration `0005_checkout` (database part of this design) | Implemented, reviewed, applied (`5e441cd`) |
+| 3 | Checkout service and orders API (gates G2, G5) | Implemented, reviewed, applied (`6be1376`) |
+| 4 | Outbox worker, `/health/ops`, outbox scripts (gates G3, G4) | Implemented, reviewed and approved (revision 11, 2026-12-17); applied by the owner with `git am` |
+| | Payment confirmation and its race test (gate G1) | Not started; comes with payments, last |
+
+The SQL checks in section 18 were run on throwaway databases. Each step must still pass these mandatory gates:
 
 | # | Gate | Must pass before |
 |---|---|---|
@@ -17,6 +28,78 @@ checks in section 18 were run on throwaway databases; the implementation must st
 
 Phase 2 is complete only when G2, G5 and G6 pass (and G1, G3, G4 before the features they guard are switched on).
 Production readiness also needs the section 17 checklist.
+
+## Proposed amendment 7.1 (2026-12-12): awaiting approval
+
+**Status: PROPOSED.** Not approved. Until it is, the approved revision 7 text below stands. Raised by the step 4 code
+review. Amendments A1 and A2 correct the design text; A3 and A4 specify behaviour the design left open, and their code is in the step 4 revision
+under review. A1's code change is held until this amendment is approved.
+
+**A1. Retry schedule (corrects section 2a step 3b and "Duplicate risks" item 2).** Revision 7 lists five waits
+(1 min, 5 min, 30 min, 2 h, 6 h) with `OUTBOX_MAX_ATTEMPTS = 8`, and says retries finish "within about 9 hours". Eight
+attempts need seven waits, and the five listed waits add up to 8 h 36 min, which only matches six attempts. The text
+is inconsistent, so it is replaced with:
+
+| Attempt | Wait after the previous attempt fails | Starts, counted from the moment attempt 1 fails |
+|---|---|---|
+| 1 | none (first try) | |
+| 2 | 1 min | 1 min |
+| 3 | 5 min | 6 min |
+| 4 | 15 min | 21 min |
+| 5 | 30 min | 51 min |
+| 6 | 1 h | 1 h 51 min |
+| 7 | 2 h | 3 h 51 min |
+| 8 | 5 h | 8 h 51 min |
+
+If attempt 8 fails, the event becomes `FAILED` and is not tried again. Times ignore how long each send takes (at most
+the 30 s send timeout each).
+
+Eight attempts are kept. The whole sequence takes about 8 h 51 min (plus send times), so "about 9 hours" stays true.
+The 24-hour figure in "Duplicate risks" item 2 is an assumption about providers, not a guarantee: the chosen
+provider's real idempotency window must be checked and recorded before launch, and only then relied on.
+The step 4 code under review still uses the interim schedule (1 min, 5 min, 30 min, 2 h, then 6 h for attempts 5 to
+7, about 20 h 36 min). On approval of A1, the worker, its tests, the README and PROJECT.md change together.
+
+**A2. Duplicate delivery (corrects section 2a "Provider idempotency keys" and "Duplicate risks" item 3).** Delivery is
+**at least once**. The sentence "The shared `Message-ID` lets most mail clients show them as one" is withdrawn: a
+shared `Message-ID` is not a deduplication guarantee, and mail servers and clients may deliver and show both copies.
+Duplicate suppression depends only on the provider honouring the idempotency key (the outbox event id); SMTP has no
+such mechanism. What the design does guarantee is unchanged: claims are exclusive (`SKIP LOCKED`), and only the
+current lease owner can record a result (fenced writes), so a late worker can never overwrite another worker's result.
+
+**A3. Shutdown upper bound (specifies what section 2a left open).** Proposed, like the rest of 7.1. The step 4 code
+under review implements this behaviour (listed at the end of A3); approving that code would not approve A3.
+
+*Outbox worker.* `stop()` is bounded: no new claims; up to 5 s for the batch in flight; then every event still in
+progress is aborted (an event not yet sent is released with its attempt returned; a send in progress is recorded as a
+failed attempt, reason `shutdown`); then at most 2 s more for those writes, after which it returns anyway and logs
+`outbox.stop_timeout` with the event ids (those events stay `SENDING` until their lease expires and are reclaimed,
+the crash-recovery path). The helper that bounds each step removes its abort listener and timer as soon as it
+settles, whichever of result, error, timeout or abort comes first.
+
+*Rendering an email* is one read in a short read-only transaction with `statement_timeout`, on its own pool
+connection. When the worker gives up (shutdown or the send timeout) it stops waiting at once and sends PostgreSQL a
+cancel request for the running query. The connection goes back to the pool **only after a clean finish**: the query
+ended and `COMMIT` or `ROLLBACK` succeeded, each within a 1 s cleanup limit. If the cancel fails, the query does not
+end in time, or the rollback does not complete in time, the connection is **destroyed** (removed from the pool, never
+reused). PostgreSQL may then keep the server-side query waiting until it can run or `statement_timeout` ends it.
+
+*API process.* On SIGTERM or SIGINT the HTTP server stops accepting connections at once and closes idle keep-alive
+connections. In parallel: running requests drain for up to 6 s (connections still open are then cut, and up to 1 s
+more is given for their handlers to finish, because cutting a connection does not stop a handler that is still using
+the database), and background work stops (expiry job, outbox worker and owner-alert check, up to 7 s). Database and
+Redis close only after both, with their own 2 s limit. The process exits within about 9 s even when requests or the
+database are stuck, with a forced exit at 10 s as a last resort.
+
+*Implemented by (step 4, under review):* `src/modules/outbox/worker.ts` (`stop`, `bounded`, per-event abort),
+`src/modules/outbox/messages.ts` (`readOrder`, `renderEvent`), `src/modules/outbox/index.ts` (`stopOutbox`),
+`src/modules/outbox/ops.ts` (`createOwnerAlertScheduler.stop`), `src/shared/shutdown.ts` (`trackRequests`,
+`createShutdown`), `src/server.ts`.
+
+**A4. Daily owner alert (specifies section 2a "When an event fails for good").** The "sent today" marker is written
+only after the provider accepts the alert. A short reservation (send timeout + 30 s) stops two instances sending at
+once; it is removed after every attempt and expires by itself if the process dies. A failed alert therefore never
+suppresses the next attempt (every 10 minutes).
 
 Revision history: revision 7 added the two-session test of opposite-direction moves between orders that the review
 of revision 6 asked for (section 18), and updated section 7a and the test plan with what it showed. No design change was needed in revision 7: the prescribed lock order held, and the deliberately wrong order deadlocked

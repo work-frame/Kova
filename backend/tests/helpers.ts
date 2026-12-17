@@ -5,18 +5,115 @@ import { users } from '../src/db/schema.js';
 import { redis } from '../src/shared/redis.js';
 import { testOutbox } from '../src/shared/mailer.js';
 import { createApp } from '../src/app.js';
+import { backgroundWork } from '../src/shared/background.js';
 
 export const app = createApp();
 export const ORIGIN = 'http://localhost:5173';
 export const browser = { Origin: ORIGIN, 'X-KOVA-Client': 'web' };
 
-/** Empty every table and the test Redis database (fast, keeps schema). */
-export async function resetDatabase() {
+/**
+ * Wait for the writes released from the gate, and anything else tracked, to settle within limitMs. If that cannot
+ * finish, fail with how much is still running (and the original failure, if there was one).
+ */
+async function settleReleased(released: { settled: Promise<void> }, limitMs: number, failure?: unknown) {
+  const deadline = Date.now() + limitMs;
+  const settled = await Promise.race([
+    released.settled.then(() => true),
+    new Promise<boolean>((r) => setTimeout(() => r(false), limitMs).unref()),
+  ]);
+  try {
+    if (!settled) throw new Error('released writes did not settle');
+    await backgroundWork.drain(Math.max(1, deadline - Date.now()));
+  } catch {
+    const before = failure ? `failed (${(failure as Error).message ?? failure}) and ` : '';
+    throw new Error(`resetDatabase: ${before}could not finish cleanup: ${backgroundWork.running} background database write(s) still running after ${limitMs} ms`);
+  }
+}
+
+async function truncateWithRetry(truncate: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await pool.query(truncate);
+      return;
+    } catch (err) {
+      if ((err as { code?: string }).code !== '40P01' || attempt >= 5) throw err; // retry deadlocks only
+      await new Promise((r) => setTimeout(r, 50 * attempt));
+    }
+  }
+}
+
+/**
+ * Extra safeguard after the tracked background writes have settled: no pool connection checked out and none waited
+ * for (a test that kept a connection, or untracked work). Fails with a clear message after limitMs.
+ */
+export async function waitForQuietPool(limitMs = 10_000) {
+  const deadline = Date.now() + limitMs;
+  for (;;) {
+    await new Promise((r) => setImmediate(r)); // let callbacks that are about to start a query do so first
+    const inUse = pool.totalCount - pool.idleCount;
+    if (inUse === 0 && pool.waitingCount === 0) return;
+    if (Date.now() > deadline) {
+      throw new Error(`resetDatabase: ${inUse} database connection(s) still in use and ${pool.waitingCount} waiting after ${limitMs} ms (a connection was not released, or a background write is stuck)`);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/**
+ * Empty every table and the test Redis database (fast, keeps schema), with no background write from the previous test
+ * able to land afterwards. Requests start some database writes without waiting (audit rows, session "last used");
+ * they are tracked from the moment they are called (shared/background.ts).
+ *
+ * A gate is closed for the whole reset: background writes called at any point wait at it and cannot touch the
+ * database. Each round:
+ *  1. wait for every tracked write already running (including one called but not yet connected), then for a quiet pool;
+ *  2. wipe the tables (retried on deadlock as a backstop; TRUNCATE is all-or-nothing), then Redis and the test outbox;
+ *  3. if nothing waited at the gate and nothing is running, remove the gate and return in the same synchronous step:
+ *     there is no await between the last check and the end of the reset;
+ *  4. otherwise rotate: close the next gate first, then open the current one, wait for every write it released to
+ *     settle (anything they call waits at the new gate), and start another round, so the tables are wiped again.
+ * At most 3 rounds. On every normal way out, success or failure, released writes are waited for first: the helper
+ * never returns or throws while tracked writes still run.
+ *
+ * Exception: every wait is limited by quietLimitMs. If released writes cannot settle within it (a write is stuck),
+ * the helper stops waiting and throws, saying how many writes are still running; the gate is then removed so later
+ * code is not blocked, and those writes may finish after the error. This bounded failure is the only case in which
+ * the helper exits with tracked work still running.
+ */
+export async function resetDatabase(opts: { quietLimitMs?: number } = {}) {
+  const limit = opts.quietLimitMs ?? 10_000;
   const { rows } = await pool.query<{ tablename: string }>(`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`);
-  if (rows.length) await pool.query(`TRUNCATE TABLE ${rows.map((r) => `"public"."${r.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
-  if (redis.status === 'wait') await redis.connect();
-  await redis.flushdb();
-  testOutbox.length = 0;
+  const truncate = `TRUNCATE TABLE ${rows.map((r) => `"public"."${r.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`;
+  const gate = backgroundWork.hold();
+  try {
+    for (let round = 1; ; round++) {
+      let failure: unknown;
+      try {
+        await backgroundWork.drain(limit);
+        await waitForQuietPool(limit);
+        if (rows.length) await truncateWithRetry(truncate);
+        if (redis.status === 'wait') await redis.connect();
+        await redis.flushdb();
+        testOutbox.length = 0;
+      } catch (err) {
+        failure = err;
+      }
+      if (!failure && gate.held === 0 && backgroundWork.running === 0) {
+        gate.release();                 // nothing waited: done, with no await after this check
+        return;
+      }
+      const last = failure !== undefined || round >= 3;
+      const held = gate.held;
+      const released = last ? gate.release() : gate.rotate();
+      await settleReleased(released, limit, failure);
+      if (failure) throw failure;
+      if (last) {
+        throw new Error(`resetDatabase: background writes kept starting during the reset (${held} held in round ${round}); all of them have settled`);
+      }
+    }
+  } finally {
+    gate.release();                     // only does something on the bounded-timeout path; see above
+  }
 }
 
 export async function closeConnections() {

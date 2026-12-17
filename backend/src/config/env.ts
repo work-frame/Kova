@@ -40,6 +40,31 @@ const EnvSchema = z.object({
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().default(1025),
   MAIL_FROM: z.string().default('KOVA <no-reply@kova.ng>'),
+
+  /**
+   * How the outbox worker delivers email (design section 2a).
+   * smtp: development (Mailpit). No idempotency key support, so production needs EMAIL_NO_IDEMPOTENCY_ACCEPTED=true,
+   *       which records the owner's decision to accept possible duplicate emails.
+   * http: provider HTTP API. The outbox event id is sent as the Idempotency-Key header.
+   */
+  EMAIL_TRANSPORT: z.enum(['smtp', 'http']).default('smtp'),
+  EMAIL_API_URL: z.string().url().optional(),
+  EMAIL_API_KEY: z.string().optional(),
+  EMAIL_NO_IDEMPOTENCY_ACCEPTED: z.enum(['true', 'false']).default('false'),
+  /** Outbox worker settings (design section 2a). Startup refuses a lease shorter than 2 x send timeout + 30 s. */
+  OUTBOX_ENABLED: z.enum(['true', 'false']).default('true'),
+  OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(50).default(5),
+  OUTBOX_SEND_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
+  OUTBOX_LEASE_SECONDS: z.coerce.number().int().min(10).max(3600).default(120),
+  OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(8),
+  /** How often an idle worker looks for due events */
+  OUTBOX_POLL_MS: z.coerce.number().int().min(200).max(60_000).default(5_000),
+  /** Monitoring (design section 17). /health/ops needs header X-Monitor-Token equal to MONITOR_TOKEN. */
+  MONITOR_TOKEN: z.string().min(24, 'MONITOR_TOKEN must be at least 24 characters').optional(),
+  OPS_OUTBOX_STALE_MINUTES: z.coerce.number().int().min(1).default(15),
+  OPS_EXPIRY_GRACE_MINUTES: z.coerce.number().int().min(1).default(10),
+  /** Secondary alert only: a daily email while any outbox events are FAILED (may fail for the same reason) */
+  OWNER_ALERT_EMAIL: z.string().email().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
@@ -57,6 +82,13 @@ function loadEnv(): Env {
     if (parsed.data.TRUST_PROXY === 'true') throw new Error('TRUST_PROXY=true is unsafe; list proxy IPs or a hop count.');
     if (parsed.data.COOKIE_SECURE === 'false') throw new Error('COOKIE_SECURE must not be false in production.');
     if (parsed.data.RATE_LIMITS_DISABLED === 'true') throw new Error('Rate limits cannot be disabled in production.');
+    if (!parsed.data.MONITOR_TOKEN) throw new Error('MONITOR_TOKEN is required in production (external monitor on /health/ops).');
+    if (parsed.data.EMAIL_TRANSPORT === 'smtp' && parsed.data.EMAIL_NO_IDEMPOTENCY_ACCEPTED !== 'true') {
+      throw new Error('SMTP has no idempotency keys. Use EMAIL_TRANSPORT=http, or record the owner decision with EMAIL_NO_IDEMPOTENCY_ACCEPTED=true.');
+    }
+  }
+  if (parsed.data.EMAIL_TRANSPORT === 'http' && (!parsed.data.EMAIL_API_URL || !parsed.data.EMAIL_API_KEY)) {
+    throw new Error('EMAIL_TRANSPORT=http needs EMAIL_API_URL and EMAIL_API_KEY.');
   }
   return parsed.data;
 }

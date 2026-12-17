@@ -18,7 +18,8 @@ Approved stores list products, admins review them, and signed-in customers buy t
 | Profile, address book, signed-in devices | API done |
 | Catalogue: categories, products, filters, reviews, home | API done |
 | Bag and wishlist (multi-store) | API done |
-| Checkout and orders | Design under review ([proposal](docs/checkout-and-orders.md)) |
+| Checkout and orders (30-minute stock holds, order history, cancel, reorder) | API done ([design](docs/checkout-and-orders.md)) |
+| Order emails (outbox worker) | Done for development (Mailpit); production email provider not chosen yet |
 | Seller portal, admin portal | Planned |
 | Connect storefront to the API | Planned |
 | Payments (Paystack or Flutterwave) | Last |
@@ -80,8 +81,10 @@ cd backend
 npm test
 ```
 
-140 tests run against a separate `kova_test` database and Redis database 15, so your development data is never touched.
-They cover sign-in abuse limits, session theft detection, CSRF, mass assignment, access to other customers' data, catalogue visibility, multi-store bag totals, VAT, delivery, coupon previews, price-change notices, and the database rules that block duplicate orders, payments and webhooks.
+268 tests run against a separate `kova_test` database and Redis database 15, so your development data is never touched.
+They cover sign-in abuse limits, session theft detection, CSRF, mass assignment, access to other customers' data, catalogue visibility, multi-store bag totals, VAT, delivery, coupon previews, price-change notices, checkout races (last unit, last coupon use, repeated requests), stock holds and expiry, the order email worker
+(timeouts against real SMTP and HTTP servers, crashed and paused workers, the 8-attempt limit), and the database rules
+that block duplicate orders, payments and webhooks.
 
 ## Project layout
 
@@ -118,9 +121,35 @@ All responses use `{ data, meta }`. Errors use `{ code, message, status, fieldEr
 | Catalogue | `GET /categories`, `/products`, `/products/filters`, `/products/:slug`, `/products/:slug/related`, `/products/:slug/reviews`, `/home` |
 | Bag | `GET/DELETE /bag`, `POST /bag/items`, `PATCH/DELETE /bag/items/:id`, `PUT /bag/delivery`, `PUT/DELETE /bag/coupon`, `POST /bag/acknowledge-prices` |
 | Wishlist | `GET/POST /wishlist`, `DELETE /wishlist/:productId` |
-| Health | `GET /health`, `/health/ready` |
+| Checkout and orders | `POST /checkout` (header `Idempotency-Key`), `GET /orders`, `GET /orders/:orderNumber`, `POST /orders/:orderNumber/cancel`, `POST /orders/:orderNumber/reorder` |
+| Health | `GET /health`, `/health/ready`; `/health/ops` for the uptime monitor (header `X-Monitor-Token`) |
 
 Full request and response details are in the Swagger docs at `/api/docs`.
+
+## Order emails
+
+Order emails are never sent inside a database transaction. Checkout, cancellation and expiry write an event to the
+`outbox_events` table in the same transaction as the order change; a worker inside the API sends it afterwards and
+retries failures with growing waits up to 8 attempts, then marks it `FAILED` (the exact schedule is in design
+amendment 7.1, awaiting approval).
+
+Delivery is **at least once**. If a worker is paused past its lease, another worker can send the same email, and
+the customer may receive it twice. Each email carries the same `Message-ID` on every retry, but mail servers and
+clients are not required to merge copies. Only an email provider that honours the idempotency key (the outbox event
+id) can drop a repeat; SMTP and Mailpit cannot. A late worker can never overwrite another worker's result.
+
+In development the emails arrive in Mailpit at http://localhost:8025. To inspect or retry events:
+
+```bash
+cd backend
+npm run outbox:list -- --status FAILED        # id, type, order number, attempts, last error
+npm run outbox:retry -- <eventId>             # retry one FAILED event (others are refused)
+npm run outbox:retry -- --all-failed          # shows what would be retried
+npm run outbox:retry -- --all-failed --yes    # retries them
+```
+
+Before launch an external uptime monitor must poll `/api/v1/health/ops`; it answers 503 when emails have failed or
+stalled, or when expired orders are not being tidied.
 
 ## Security in short
 

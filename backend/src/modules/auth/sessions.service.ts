@@ -6,6 +6,7 @@ import { randomToken, sha256 } from '../../shared/crypto.js';
 import { redis } from '../../shared/redis.js';
 import { audit } from '../../shared/audit.js';
 import type { Role } from './jwt.js';
+import { trackBackground } from '../../shared/background.js';
 
 export type Client = { ip?: string; userAgent?: string };
 type DbOrTx = typeof db | Tx;
@@ -166,9 +167,12 @@ export async function loadActiveSession(sessionId: string, userId: string) {
   return row;
 }
 
-export async function touchSession(sessionId: string, lastUsedAt: Date) {
-  if (Date.now() - lastUsedAt.getTime() < SESSION_POLICY.touchIntervalSeconds * 1000) return;
-  await db.update(sessions).set({ lastUsedAt: new Date() }).where(eq(sessions.id, sessionId));
+/** Called without waiting (`void touchSession(...)`); tracked as background work (shared/background.ts) */
+export function touchSession(sessionId: string, lastUsedAt: Date): Promise<void> {
+  if (Date.now() - lastUsedAt.getTime() < SESSION_POLICY.touchIntervalSeconds * 1000) return Promise.resolve();
+  return trackBackground(async () => {
+    await db.update(sessions).set({ lastUsedAt: new Date() }).where(eq(sessions.id, sessionId));
+  });
 }
 
 /** One-time tokens for password reset and email verification (not tied to a session). */

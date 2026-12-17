@@ -18,7 +18,9 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "db:reset": "tsx src/db/reset.ts && npm run db:migrate && npm run db:seed",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "outbox:list": "tsx src/scripts/outbox-list.ts",
+    "outbox:retry": "tsx src/scripts/outbox-retry.ts"
   },
   "dependencies": {
     "argon2": "0.45.2",
@@ -46,10 +48,12 @@
     "@types/node": "22.20.8",
     "@types/nodemailer": "7.0.12",
     "@types/pg": "8.23.1",
+    "@types/smtp-server": "3.5.13",
     "@types/supertest": "7.2.1",
     "@types/swagger-ui-express": "4.1.8",
     "drizzle-kit": "0.31.11",
     "pino-pretty": "13.2.0",
+    "smtp-server": "3.21.11",
     "supertest": "7.3.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",

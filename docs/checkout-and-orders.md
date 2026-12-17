@@ -4,7 +4,7 @@
 
 Design approval is not implementation approval, and it does not mean Phase 2 is built, complete or production-ready.
 
-**Implementation status (2026-12-14).** This status block records progress only; it does not change the approval
+**Implementation status (2026-12-17).** This status block records progress only; it does not change the approval
 status of revision 7 or of amendment 7.1.
 
 | Step | What | Status |
@@ -12,7 +12,7 @@ status of revision 7 or of amendment 7.1.
 | 1 | Migration `0004_money_bigint` (gate G6) | Implemented, reviewed, applied on the owner's machine (`9054fc8`) |
 | 2 | Migration `0005_checkout` (database part of this design) | Implemented, reviewed, applied (`5e441cd`) |
 | 3 | Checkout service and orders API (gates G2, G5) | Implemented, reviewed, applied (`6be1376`) |
-| 4 | Outbox worker, `/health/ops`, outbox scripts (gates G3, G4) | Implemented, reviewed and approved (revision 11, 2026-12-17); applied by the owner with `git am` |
+| 4 | Outbox worker, `/health/ops`, outbox scripts (gates G3, G4) | Implemented, reviewed and approved (revision 11, 2026-12-17); applied on the owner's machine (`6cfcbcc`) |
 | | Payment confirmation and its race test (gate G1) | Not started; comes with payments, last |
 
 The SQL checks in section 18 were run on throwaway databases. Each step must still pass these mandatory gates:
@@ -32,8 +32,8 @@ Production readiness also needs the section 17 checklist.
 ## Proposed amendment 7.1 (2026-12-12): awaiting approval
 
 **Status: PROPOSED.** Not approved. Until it is, the approved revision 7 text below stands. Raised by the step 4 code
-review. Amendments A1 and A2 correct the design text; A3 and A4 specify behaviour the design left open, and their code is in the step 4 revision
-under review. A1's code change is held until this amendment is approved.
+review. Amendments A1 and A2 correct the design text; A3 and A4 specify behaviour the design left open, and their code is in the approved step 4
+code (revision 11, approved 2026-12-17); this amendment itself is still not approved. A1's code change is held until this amendment is approved.
 
 **A1. Retry schedule (corrects section 2a step 3b and "Duplicate risks" item 2).** Revision 7 lists five waits
 (1 min, 5 min, 30 min, 2 h, 6 h) with `OUTBOX_MAX_ATTEMPTS = 8`, and says retries finish "within about 9 hours". Eight
@@ -57,7 +57,7 @@ the 30 s send timeout each).
 Eight attempts are kept. The whole sequence takes about 8 h 51 min (plus send times), so "about 9 hours" stays true.
 The 24-hour figure in "Duplicate risks" item 2 is an assumption about providers, not a guarantee: the chosen
 provider's real idempotency window must be checked and recorded before launch, and only then relied on.
-The step 4 code under review still uses the interim schedule (1 min, 5 min, 30 min, 2 h, then 6 h for attempts 5 to
+The approved step 4 code still uses the interim schedule (1 min, 5 min, 30 min, 2 h, then 6 h for attempts 5 to
 7, about 20 h 36 min). On approval of A1, the worker, its tests, the README and PROJECT.md change together.
 
 **A2. Duplicate delivery (corrects section 2a "Provider idempotency keys" and "Duplicate risks" item 3).** Delivery is
@@ -67,8 +67,8 @@ Duplicate suppression depends only on the provider honouring the idempotency key
 such mechanism. What the design does guarantee is unchanged: claims are exclusive (`SKIP LOCKED`), and only the
 current lease owner can record a result (fenced writes), so a late worker can never overwrite another worker's result.
 
-**A3. Shutdown upper bound (specifies what section 2a left open).** Proposed, like the rest of 7.1. The step 4 code
-under review implements this behaviour (listed at the end of A3); approving that code would not approve A3.
+**A3. Shutdown upper bound (specifies what section 2a left open).** Proposed, like the rest of 7.1. The approved step 4
+code implements this behaviour (listed at the end of A3); approving that code did not approve A3.
 
 *Outbox worker.* `stop()` is bounded: no new claims; up to 5 s for the batch in flight; then every event still in
 progress is aborted (an event not yet sent is released with its attempt returned; a send in progress is recorded as a
@@ -91,7 +91,7 @@ the database), and background work stops (expiry job, outbox worker and owner-al
 Redis close only after both, with their own 2 s limit. The process exits within about 9 s even when requests or the
 database are stuck, with a forced exit at 10 s as a last resort.
 
-*Implemented by (step 4, under review):* `src/modules/outbox/worker.ts` (`stop`, `bounded`, per-event abort),
+*Implemented by (approved step 4 code; A3 itself still proposed):* `src/modules/outbox/worker.ts` (`stop`, `bounded`, per-event abort),
 `src/modules/outbox/messages.ts` (`readOrder`, `renderEvent`), `src/modules/outbox/index.ts` (`stopOutbox`),
 `src/modules/outbox/ops.ts` (`createOwnerAlertScheduler.stop`), `src/shared/shutdown.ts` (`trackRequests`,
 `createShutdown`), `src/server.ts`.

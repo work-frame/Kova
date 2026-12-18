@@ -10,7 +10,9 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
  *     owner alert; they bound themselves at 7 s);
  *  3. connections still open after drainMs are cut; then up to afterCutMs more for their handlers to finish, because
  *     cutting a socket does not stop an async handler that is still using the database;
- *  4. database and Redis close only after steps 2 and 3 (up to closeMs), then exit 0.
+ *  4. database and Redis close only after steps 2 and 3 (up to closeMs), then exit 0. server.ts closes them with
+ *     closeAfterBackgroundWrites: first it waits (bounded) for tracked background writes (audit rows, session
+ *     touches) started by the last requests, so pool.end() does not cut them off.
  * A forced exit (code 1) fires forceMs after the signal whatever happens. Later signals are ignored.
  * Defaults: 6 s + 1 s for HTTP, in parallel with up to 7 s of background stop, then 2 s: about 9 s, under the 10 s force.
  */
@@ -55,6 +57,24 @@ export type ShutdownDeps = {
   closeMs?: number;
   forceMs?: number;
 };
+
+/**
+ * Wait at most drainMs for tracked background writes (shared/background.ts), then close database and Redis. If the
+ * writes do not finish in time, log how many were still running and close anyway: shutdown stays bounded.
+ */
+export async function closeAfterBackgroundWrites(d: {
+  drain: (limitMs: number) => Promise<void>;
+  close: () => Promise<unknown>;
+  drainMs: number;
+  warn: (msg: string) => void;
+}) {
+  try {
+    await d.drain(d.drainMs);
+  } catch (err) {
+    d.warn(`closing database and Redis with background writes still running: ${(err as Error).message}`);
+  }
+  return d.close();
+}
 
 const within = (p: Promise<unknown>, ms: number) => Promise.race([
   p.then(() => true, () => true),

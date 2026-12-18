@@ -4,7 +4,7 @@ import { db } from '../../db/client.js';
 import * as s from '../../db/schema.js';
 import { logger } from '../../shared/logger.js';
 import { SendAbortedError, type EmailAdapter } from './adapters.js';
-import { messageIdFor, renderEvent, type OutboxRow } from './messages.js';
+import { isSkip, messageIdFor, renderEvent, type OutboxRow } from './messages.js';
 
 /**
  * Outbox worker: claim, lease, send, record (design section 2a, gates G3 and G4).
@@ -12,8 +12,13 @@ import { messageIdFor, renderEvent, type OutboxRow } from './messages.js';
  * - Transaction A: events abandoned at the attempt limit become FAILED; then a batch is claimed (SKIP LOCKED) and the
  *   transaction commits. attempts goes up at claim time, so crashes count too.
  * - Send: every event of the batch in parallel, each with its own AbortController timeout. No transaction or row lock
- *   is held. Just before sending, the lease must still have send timeout + margin left, otherwise the event is released
- *   unsent with its attempt given back.
+ *   is held. The lease is checked twice: before rendering, and again after rendering, right before the provider call.
+ *   Each time it must still have send timeout + margin left, otherwise the event is released unsent with its attempt
+ *   given back. (Rendering can itself take up to the send timeout, so one check before rendering is not enough.)
+ * - An email that must not go out any more (renderEvent returns a skip, e.g. order.created after the order expired)
+ *   is recorded as SENT with last_error 'not sent: <reason>' and nothing is sent.
+ * - A send interrupted by shutdown is retried. On the final attempt the attempt is given back instead of ending the
+ *   event FAILED: a routine restart must never fail an email for good.
  * - Record: one short UPDATE per event, guarded by lease_owner = me AND status = 'SENDING' (fencing). A guard that
  *   matches nothing means the lease was lost: logged as outbox.lease_lost, nothing else is done.
  * - One batch at a time per worker. Delivery is AT LEAST ONCE: a worker paused past its lease can send an email that
@@ -41,7 +46,10 @@ export type OutboxSettings = {
 export type OutboxHooks = {
   /** Test hooks: pause points to simulate a frozen process (design section 15) */
   beforeLeaseCheck?: (e: OutboxRow) => Promise<void>;
+  /** After rendering, before the second lease check */
   beforeSend?: (e: OutboxRow) => Promise<void>;
+  /** After the second lease check, immediately before the provider call */
+  beforeProviderCall?: (e: OutboxRow) => Promise<void>;
 };
 
 class StageAborted extends Error {
@@ -76,7 +84,7 @@ export function bounded<T>(p: Promise<T>, signal: AbortSignal, ms?: number, labe
   });
 }
 
-export type BatchResult = { skipped?: boolean; abandonedFailed: number; claimed: number; sent: number; retried: number; failed: number; released: number; leaseLost: number };
+export type BatchResult = { skipped?: boolean; abandonedFailed: number; claimed: number; sent: number; retried: number; failed: number; released: number; leaseLost: number; notSent: number };
 
 export function assertLeaseRule(st: OutboxSettings) {
   const margin = st.recordMarginMs ?? 30_000;
@@ -141,8 +149,18 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
     return r.rowCount ? ('sent' as const) : leaseLost(e, 'record_sent');
   }
 
-  async function recordFailure(e: OutboxRow, error: string) {
+  async function recordFailure(e: OutboxRow, error: string, opts: { interruptedByShutdown?: boolean } = {}) {
     const lastError = error.slice(0, 500);
+    if (opts.interruptedByShutdown && e.attempts >= settings.maxAttempts) {
+      // The final attempt was cut short by our own shutdown, not by the provider: give the attempt back and leave the
+      // event due, so it is retried after the restart instead of ending FAILED
+      const r = await db.execute(sql`
+        UPDATE outbox_events
+        SET status = 'PENDING', attempts = attempts - 1, last_error = ${lastError}, lease_owner = NULL, lease_until = NULL,
+            next_attempt_at = now()
+        WHERE id = ${e.id} AND lease_owner = ${me} AND status = 'SENDING'`);
+      return r.rowCount ? ('retried' as const) : leaseLost(e, 'record_retry');
+    }
     if (e.attempts >= settings.maxAttempts) {
       return db.transaction(async (tx) => {
         const r = await tx.execute(sql`
@@ -162,6 +180,17 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
     return r.rowCount ? ('retried' as const) : leaseLost(e, 'record_retry');
   }
 
+  /** The email must not go out any more (see renderEvent): record it as done without sending */
+  async function recordSkipped(e: OutboxRow, reason: string) {
+    const r = await db.execute(sql`
+      UPDATE outbox_events SET status = 'SENT', sent_at = now(), lease_owner = NULL, lease_until = NULL,
+             last_error = ${`not sent: ${reason}`.slice(0, 500)}
+      WHERE id = ${e.id} AND lease_owner = ${me} AND status = 'SENDING'`);
+    if (!r.rowCount) return leaseLost(e, 'record_skipped');
+    logger.info({ eventId: e.id, type: e.type, aggregateId: e.aggregateId, reason }, 'outbox.not_sent');
+    return 'notSent' as const;
+  }
+
   /** Too little lease left to send safely: give the event back unsent, with its attempt returned */
   async function release(e: OutboxRow) {
     const r = await db.execute(sql`
@@ -170,7 +199,7 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
     return r.rowCount ? ('released' as const) : leaseLost(e, 'release');
   }
 
-  async function processEvent(e: OutboxRow): Promise<'sent' | 'retried' | 'failed' | 'released' | 'leaseLost'> {
+  async function processEvent(e: OutboxRow): Promise<'sent' | 'retried' | 'failed' | 'released' | 'leaseLost' | 'notSent'> {
     // One controller for the whole event: shutdown can abort the lease check, the render or the send
     const ctl = new AbortController();
     controllers.set(e.id, ctl);
@@ -181,19 +210,29 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
     }
   }
 
+  /**
+   * The lease must still be ours with at least send timeout + margin left. Returns null when it is, otherwise the
+   * outcome to report (lease lost, or released unsent with the attempt given back).
+   */
+  async function leaseCheck(e: OutboxRow, ctl: AbortController, step: 'lease_check' | 'pre_send_check') {
+    const { rows } = await bounded(db.execute(sql`
+      SELECT extract(epoch FROM lease_until - clock_timestamp()) * 1000 AS "leftMs"
+      FROM outbox_events WHERE id = ${e.id} AND lease_owner = ${me} AND status = 'SENDING'`), ctl.signal);
+    if (!rows.length) return leaseLost(e, step);
+    if (Number(rows[0].leftMs) < settings.sendTimeoutMs + preSendMargin) {
+      logger.warn({ eventId: e.id, leftMs: Math.round(Number(rows[0].leftMs)), step }, 'outbox.released_unsent');
+      return release(e);
+    }
+    return null;
+  }
+
   async function processStages(e: OutboxRow, ctl: AbortController) {
     // Before the send: an abort (shutdown) releases the event unsent with its attempt returned
     let mail;
     try {
       if (hooks.beforeLeaseCheck) await bounded(hooks.beforeLeaseCheck(e), ctl.signal);
-      const { rows } = await bounded(db.execute(sql`
-        SELECT extract(epoch FROM lease_until - clock_timestamp()) * 1000 AS "leftMs"
-        FROM outbox_events WHERE id = ${e.id} AND lease_owner = ${me} AND status = 'SENDING'`), ctl.signal);
-      if (!rows.length) return leaseLost(e, 'lease_check');
-      if (Number(rows[0].leftMs) < settings.sendTimeoutMs + preSendMargin) {
-        logger.warn({ eventId: e.id, leftMs: Math.round(Number(rows[0].leftMs)) }, 'outbox.released_unsent');
-        return release(e);
-      }
+      const first = await leaseCheck(e, ctl, 'lease_check');
+      if (first) return first;
       try {
         // Bounded three ways: the worker stops waiting, the query is cancelled, and statement_timeout backs both up
         // renderSignal fires on shutdown or at the time limit; renderEvent then cancels its query in PostgreSQL
@@ -203,7 +242,12 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
         if (err instanceof StageAborted) throw err;
         return recordFailure(e, `render: ${(err as Error).message}`);
       }
+      if (isSkip(mail)) return recordSkipped(e, mail.skip);
       if (hooks.beforeSend) await bounded(hooks.beforeSend(e), ctl.signal);
+      // Rendering may have used up to the send timeout: check again, right before the provider call
+      const second = await leaseCheck(e, ctl, 'pre_send_check');
+      if (second) return second;
+      if (hooks.beforeProviderCall) await bounded(hooks.beforeProviderCall(e), ctl.signal);
     } catch (err) {
       if (err instanceof StageAborted) {
         logger.warn({ eventId: e.id, reason: err.reason }, 'outbox.released_unsent');
@@ -212,13 +256,14 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
       throw err;
     }
 
-    // The send: outcome unknown on abort, so it counts as a failed attempt and is retried with the same key
+    // The send: outcome unknown on abort, so it counts as a failed attempt and is retried with the same key. A send cut
+    // short by our own shutdown never ends the event FAILED (see recordFailure).
     const timeout = setTimeout(() => ctl.abort('timeout'), settings.sendTimeoutMs);
     try {
       await adapter.send(mail, { signal: ctl.signal, idempotencyKey: e.id, messageId: messageIdFor(e.id) });
     } catch (err) {
       const msg = err instanceof SendAbortedError || ctl.signal.aborted ? String(ctl.signal.reason ?? 'timeout') : (err as Error).message || String(err);
-      return recordFailure(e, msg);
+      return recordFailure(e, msg, { interruptedByShutdown: ctl.signal.aborted && ctl.signal.reason === 'shutdown' });
     } finally {
       clearTimeout(timeout);
     }
@@ -227,7 +272,7 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
 
   async function batch(): Promise<BatchResult> {
     const { abandoned, claimed } = await claim();
-    const res: BatchResult = { abandonedFailed: abandoned.length, claimed: claimed.length, sent: 0, retried: 0, failed: 0, released: 0, leaseLost: 0 };
+    const res: BatchResult = { abandonedFailed: abandoned.length, claimed: claimed.length, sent: 0, retried: 0, failed: 0, released: 0, leaseLost: 0, notSent: 0 };
     const outcomes = await Promise.allSettled(claimed.map(processEvent));
     outcomes.forEach((o, i) => {
       if (o.status === 'fulfilled') res[o.value] += 1;
@@ -238,7 +283,7 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
 
   /** Run one batch. Never starts a second batch while one is in flight. */
   async function runOnce(): Promise<BatchResult> {
-    if (current) return { skipped: true, abandonedFailed: 0, claimed: 0, sent: 0, retried: 0, failed: 0, released: 0, leaseLost: 0 };
+    if (current) return { skipped: true, abandonedFailed: 0, claimed: 0, sent: 0, retried: 0, failed: 0, released: 0, leaseLost: 0, notSent: 0 };
     current = batch();
     try {
       return await current;
@@ -268,7 +313,8 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
    * Graceful stop with a hard upper bound of graceMs + hardLimitMs:
    * 1. no new claims; wait up to graceMs for the batch in flight;
    * 2. abort every event still running: unsent events are released (attempt returned), sends in progress are
-   *    recorded as failed attempts ('shutdown') and retried later with the same idempotency key;
+   *    recorded as failed attempts ('shutdown') and retried later with the same idempotency key; on the final
+   *    attempt the attempt is given back instead, so a restart never ends an event FAILED;
    * 3. wait at most hardLimitMs for those writes. If the database itself is stuck, give up: the events stay SENDING
    *    until their lease expires and another worker reclaims them (the crash-recovery path). Logged as
    *    outbox.stop_timeout with their ids.

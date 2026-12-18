@@ -153,7 +153,7 @@ describe('G4: pause, lease expiry and recovery against the actual worker', () =>
     expect((await worker(adapter).runOnce()).sent).toBe(1); // due straight away
   });
 
-  it('a worker paused between its lease check and the send: both send with one idempotency key, only the owner records', async () => {
+  it('a worker that loses its lease while rendering does not send: the second lease check stops it', async () => {
     const warn = vi.spyOn(logger, 'warn');
     const { srv, adapter } = await smtpServer();
     const [e] = await events(1);
@@ -161,9 +161,45 @@ describe('G4: pause, lease expiry and recovery against the actual worker', () =>
     let atGate!: () => void;
     const reachedGate = new Promise<void>((r) => { atGate = r; });
     const gate = new Promise<void>((r) => { resume = r; });
-    const a = worker(adapter, { beforeSend: async () => { atGate(); await gate; } });
+    const a = worker(adapter, { beforeSend: async () => { atGate(); await gate; } }); // after rendering
     const aRun = a.runOnce();
-    await reachedGate;            // A passed its lease check and is frozen before the provider call
+    await reachedGate;            // A passed its first check and rendered, then froze
+    await expireLeases();
+    const b = worker(adapter);
+    expect(await b.runOnce()).toMatchObject({ claimed: 1, sent: 1 }); // B reclaims and sends
+    resume();
+    expect(await aRun).toMatchObject({ claimed: 1, sent: 0, leaseLost: 1 });
+    expect(srv.messages).toHaveLength(1); // A never called the provider
+    expect(await row(e.id)).toMatchObject({ status: 'SENT', attempts: 2, leaseOwner: null });
+    const lost = logged(warn, 'outbox.lease_lost');
+    expect(lost).toHaveLength(1);
+    expect(lost[0][0]).toMatchObject({ eventId: e.id, owner: a.owner, step: 'pre_send_check' });
+  });
+
+  it('a render that leaves too little lease releases the event unsent, attempt returned (second check)', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const { srv, adapter } = await smtpServer();
+    const [e] = await events(1);
+    // lease 1 s; needs send timeout 300 ms + margin 100 ms left; 700 ms spent after rendering leaves about 300 ms
+    const slow = worker(adapter, { beforeSend: () => new Promise((r) => setTimeout(r, 700)) });
+    expect(await slow.runOnce()).toMatchObject({ claimed: 1, released: 1, sent: 0 });
+    expect(await row(e.id)).toMatchObject({ status: 'PENDING', attempts: 0, leaseOwner: null });
+    expect(srv.messages).toHaveLength(0);
+    expect(logged(warn, 'outbox.released_unsent')[0][0]).toMatchObject({ eventId: e.id, step: 'pre_send_check' });
+    expect((await worker(adapter).runOnce()).sent).toBe(1);
+  });
+
+  it('a worker paused after its last lease check, at the provider call: both send with one idempotency key, only the owner records', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const { srv, adapter } = await smtpServer();
+    const [e] = await events(1);
+    let resume!: () => void;
+    let atGate!: () => void;
+    const reachedGate = new Promise<void>((r) => { atGate = r; });
+    const gate = new Promise<void>((r) => { resume = r; });
+    const a = worker(adapter, { beforeProviderCall: async () => { atGate(); await gate; } });
+    const aRun = a.runOnce();
+    await reachedGate;            // A passed both lease checks and is frozen just before the provider call
     await expireLeases();         // its lease runs out while frozen
     const b = worker(adapter);
     expect(await b.runOnce()).toMatchObject({ claimed: 1, sent: 1 }); // B reclaims and sends
@@ -185,7 +221,7 @@ describe('G4: pause, lease expiry and recovery against the actual worker', () =>
     const reached = new Promise<void>((r) => { atGate = r; });
     const gate = new Promise<void>((r) => { resume = r; });
     const failing = { name: 'failing', send: async () => { throw new Error('provider down'); } };
-    const a = createOutboxWorker(failing, SETTINGS, { hooks: { beforeSend: async () => { atGate(); await gate; } } });
+    const a = createOutboxWorker(failing, SETTINGS, { hooks: { beforeProviderCall: async () => { atGate(); await gate; } } });
     const aRun = a.runOnce();
     await reached;
     await expireLeases();
@@ -339,6 +375,34 @@ describe('running loop and graceful shutdown', () => {
     expect(await row(later.id)).toMatchObject({ status: 'PENDING', attempts: 0 }); // stopped worker claims nothing
   });
 
+  it('stop() during the send of the final attempt gives the attempt back: retried after the restart, never FAILED', async () => {
+    const error = vi.spyOn(logger, 'error');
+    const { srv, adapter } = await smtpServer((n) => (n === 1 ? 'hang' : 'accept'));
+    const [e] = await events(1);
+    await db.update(s.outboxEvents).set({ attempts: SETTINGS.maxAttempts - 1 }).where(eq(s.outboxEvents.id, e.id));
+    const w = worker(adapter, undefined, { sendTimeoutMs: 300 });
+    w.start(10);
+    await waitFor(() => srv.open === 1);          // claimed: this is attempt 8 of 8, and the send hangs
+    await w.stop(50);                              // a deploy restarts the API mid-send
+    const after = await row(e.id);
+    expect(after).toMatchObject({ status: 'PENDING', attempts: SETTINGS.maxAttempts - 1, lastError: 'shutdown', leaseOwner: null });
+    expect(after.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000); // due at once
+    expect(await db.$count(s.auditEvents, eq(s.auditEvents.type, 'outbox_failed'))).toBe(0);
+    expect(logged(error, 'outbox.failed')).toHaveLength(0);
+    expect((await ops()).status).toBe(200);         // a routine restart raises no alert
+    await waitFor(() => srv.open === 0, 1000);
+    expect(await worker(adapter).runOnce()).toMatchObject({ claimed: 1, sent: 1 }); // the new process sends it
+    expect(await row(e.id)).toMatchObject({ status: 'SENT', attempts: SETTINGS.maxAttempts });
+  });
+
+  it('a provider failure on the final attempt still ends FAILED (only shutdown gives the attempt back)', async () => {
+    const failing = { name: 'failing', send: async () => { throw new Error('provider down'); } };
+    const [e] = await events(1);
+    await db.update(s.outboxEvents).set({ attempts: SETTINGS.maxAttempts - 1 }).where(eq(s.outboxEvents.id, e.id));
+    expect(await createOutboxWorker(failing, SETTINGS).runOnce()).toMatchObject({ failed: 1 });
+    expect(await row(e.id)).toMatchObject({ status: 'FAILED', attempts: SETTINGS.maxAttempts, lastError: 'provider down' });
+  });
+
   it('after a hard kill mid-send, a new worker recovers the event once the lease runs out', async () => {
     const { srv, adapter } = await smtpServer();
     const [e] = await events(1);
@@ -381,7 +445,7 @@ describe('stalled rendering and the shutdown upper bound', () => {
     expect(pool.idleCount).toBeGreaterThan(0); // the connection came back to the pool, usable
     await release();
     const again = await renderEvent(e, 10_000);
-    expect(again.subject).toContain('received');
+    expect((again as { subject: string }).subject).toContain('received');
   });
 
   it('a render that hangs on the database times out and counts as a failed attempt', async () => {
@@ -434,7 +498,7 @@ describe('stalled rendering and the shutdown upper bound', () => {
     }
     // the server-side query ends once the lock goes (or at statement_timeout); nothing is left waiting
     await waitFor(async () => (await blockedRenders()) === 0, 2000);
-    expect((await renderEvent(e, 10_000)).subject).toContain('received');
+    expect(((await renderEvent(e, 10_000)) as { subject: string }).subject).toContain('received');
   });
 
   it('stop() during a stalled render returns promptly and releases the event unsent, attempt returned', async () => {
@@ -796,6 +860,53 @@ describe('owner alert: failures and hangs never crash the API or outlive shutdow
     await shutdown('SIGTERM');
     expect(order).toEqual(['alert:ended', 'resources:closed']);
     expect(exits).toEqual([0]);
+  });
+});
+
+describe('order.created is never sent after the order stopped awaiting payment', () => {
+  const info = () => vi.spyOn(logger, 'info');
+
+  it('an order that was cancelled or expired before its order.created email went out: nothing sent, recorded as not sent', async () => {
+    const spy = info();
+    const { srv, adapter } = await smtpServer();
+    const [cancelled, expired] = await events(2);
+    await db.update(s.orders).set({ status: 'CANCELLED' }).where(eq(s.orders.id, cancelled.aggregateId));
+    await db.update(s.orders).set({ status: 'CANCELLED', cancelReason: 'payment_timeout' }).where(eq(s.orders.id, expired.aggregateId));
+    expect(await worker(adapter).runOnce()).toMatchObject({ claimed: 2, notSent: 2, sent: 0, retried: 0 });
+    expect(srv.messages).toHaveLength(0);
+    for (const e of [cancelled, expired]) {
+      expect(await row(e.id)).toMatchObject({ status: 'SENT', leaseOwner: null, lastError: 'not sent: order no longer awaiting payment' });
+    }
+    expect(logged(spy, 'outbox.not_sent')).toHaveLength(2);
+  });
+
+  it('an order whose hold has passed but which the sweep has not tidied yet counts as no longer awaiting payment', async () => {
+    const { srv, adapter } = await smtpServer();
+    const [e] = await events(1);
+    await db.update(s.orders).set({ reservedUntil: new Date(Date.now() - 1000) }).where(eq(s.orders.id, e.aggregateId));
+    expect(await worker(adapter).runOnce()).toMatchObject({ notSent: 1, sent: 0 });
+    expect(srv.messages).toHaveLength(0);
+  });
+
+  it('the late retry case from the review: order.created fails, the order expires, the retry sends nothing; order.expired still goes out', async () => {
+    const { srv, adapter } = await smtpServer((n) => (n === 1 ? 'reject' : 'accept'));
+    const [created] = await events(1);
+    expect(await worker(adapter).runOnce()).toMatchObject({ retried: 1 }); // first send refused by the provider
+    await db.update(s.orders).set({ status: 'CANCELLED', cancelReason: 'payment_timeout' }).where(eq(s.orders.id, created.aggregateId));
+    const [expiredEvent] = await db.insert(s.outboxEvents)
+      .values({ type: 'order.expired', aggregateId: created.aggregateId, payload: { orderId: created.aggregateId } }).returning();
+    await makeDue();
+    expect(await worker(adapter).runOnce()).toMatchObject({ claimed: 2, sent: 1, notSent: 1 });
+    expect(srv.messages).toHaveLength(1);
+    expect(srv.messages[0].messageId).toBe(messageIdFor(expiredEvent.id));
+    expect(await row(created.id)).toMatchObject({ status: 'SENT', lastError: 'not sent: order no longer awaiting payment' });
+  });
+
+  it('order.created for an order still awaiting payment is sent as before', async () => {
+    const { srv, adapter } = await smtpServer();
+    await events(1);
+    expect(await worker(adapter).runOnce()).toMatchObject({ sent: 1, notSent: 0 });
+    expect(srv.messages).toHaveLength(1);
   });
 });
 

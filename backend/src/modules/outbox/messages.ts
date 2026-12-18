@@ -16,7 +16,11 @@ export const messageIdFor = (eventId: string) => `<outbox.${eventId}@${domain}>`
 
 const naira = (kobo: number) => `₦${toNaira(kobo).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-type OrderForMail = { orderNumber: string; email: string; firstName: string; total: number };
+type OrderForMail = { orderNumber: string; email: string; firstName: string; total: number; awaitingPayment: boolean };
+
+/** An event whose email must not go out any more (e.g. order.created for an order that has expired or been cancelled) */
+export type SkipMail = { skip: string };
+export const isSkip = (m: OutgoingMail | SkipMail): m is SkipMail => 'skip' in m;
 
 export type RenderOptions = {
   /** How long cancelling and rolling back may take before the connection is destroyed instead (default 1 s) */
@@ -68,7 +72,8 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
     await client.query('BEGIN READ ONLY');
     await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
     const { rows } = await client.query<OrderForMail>(
-      `SELECT order_number AS "orderNumber", ship_email AS email, ship_first_name AS "firstName", total_kobo AS total
+      `SELECT order_number AS "orderNumber", ship_email AS email, ship_first_name AS "firstName", total_kobo AS total,
+              (status = 'PENDING_PAYMENT' AND reserved_until > clock_timestamp()) AS "awaitingPayment"
        FROM orders WHERE id = $1`, [orderId]);
     await client.query('COMMIT');
     return rows[0];
@@ -91,13 +96,19 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
 /**
  * Build the email for an event. Unknown types throw, so they are retried and end FAILED (visible on /health/ops),
  * never silently dropped.
+ *
+ * The order is read as it is NOW, and events for one order are not delivered in order (retries back off). So
+ * order.created is only sent while the order is still awaiting payment (PENDING_PAYMENT and its hold not yet expired,
+ * the same rule the order pages use). Otherwise it returns a skip: a late "we hold your items" email after the order
+ * expired or was cancelled would be wrong. The worker records a skip without sending anything.
  */
-export async function renderEvent(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail> {
+export async function renderEvent(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail | SkipMail> {
   const o = await readOrder(event.aggregateId, timeoutMs, signal, opts);
   if (!o) throw new Error(`order ${event.aggregateId} not found`);
   const link = `${env.WEB_APP_URL}/account/orders/${o.orderNumber}`;
   switch (event.type) {
     case 'order.created':
+      if (!o.awaitingPayment) return { skip: 'order no longer awaiting payment' };
       return {
         to: o.email,
         subject: `KOVA order ${o.orderNumber} received`,

@@ -155,6 +155,53 @@ Orders created in Phase 2 stay **awaiting payment** until the payments phase con
 
 ---
 
+## Proposed amendment 7.2 (2026-12-18): step 4 follow-up fixes, awaiting review
+
+**Status: PROPOSED.** Raised by a Claude Code review of the approved step 4 code (commit `6cfcbcc`). The owner asked
+for the four findings to be fixed as a separate reviewed patch. Until this is approved, the text above and below
+stands; where they differ, this amendment describes what the fix patch does.
+
+**B1. Second lease check, right before the provider call (section 2a "Concurrency model" and "Paused worker").**
+The worker checked the lease (at least send timeout + 10 s left) only before rendering. Rendering can itself take up
+to the send timeout, so an event could pass the check, spend most of its lease rendering, and still be sending when
+the lease ran out, letting another worker reclaim and send it too. Now the same check runs twice: before rendering,
+and again after rendering, immediately before the provider call. Either failing releases the event unsent with its
+attempt given back (or, if the lease is already gone, logs `outbox.lease_lost` with step `pre_send_check` and does
+nothing). The remaining window is a pause between the second check and the provider call or during the call, which
+the guarantee table already lists; delivery stays at least once.
+
+**B2. A send cut short by shutdown never ends the event FAILED (A3 "Outbox worker").** A send interrupted by
+`stop()` was recorded as a failed attempt; on the final attempt that made the event `FAILED`, with an audit row, a
+`/health/ops` alert and an owner email, because of a routine restart. Now an interrupted send on the final attempt
+gives the attempt back (`attempts - 1`, `PENDING`, due at once, `last_error = 'shutdown'`). Before the final attempt it
+is recorded as before (a failed attempt with back-off). Provider failures and timeouts on the final attempt still end
+`FAILED`.
+
+**B3. Shutdown waits for background work before closing the database (A3 "API process").** `stopExpiryJob` only
+cleared its timer, and nothing waited for tracked background writes (`audit`, `touchSession`), so `pool.end()` could
+cut off a sweep transaction or an audit insert. Now:
+- the expiry sweep checks a stop flag before each order, so a sweep in progress finishes the order it is on (one
+  short transaction) and stops; `stopExpiryJob(5 s)` waits for that and reports if the limit passes; sweeps no longer
+  overlap inside one process;
+- before closing database and Redis, shutdown waits up to 1 s for tracked background writes
+  (`closeAfterBackgroundWrites`), logs how many were still running if the limit passes, and closes anyway.
+The overall bounds are unchanged (background stop within 7 s, close within 2 s, forced exit at 10 s).
+
+**B4. No stale `order.created` email (section 2a, emails).** Emails are built from the order as it is at send time,
+and events for one order are not delivered in order, so a delayed or retried `order.created` ("awaiting payment, we
+hold your items for 30 minutes") could arrive after the order expired or was cancelled, even after the
+`order.expired` email. Now `order.created` is sent only while the order is still awaiting payment: status
+`PENDING_PAYMENT` and its hold not yet passed (the same rule the order pages use). Otherwise nothing is sent and the
+event is recorded `SENT` with `last_error = 'not sent: order no longer awaiting payment'` and log `outbox.not_sent`.
+This adds a "not sent" outcome to the worker (the seller design's invitation email does not need it and still uses
+its no-link notice).
+
+*Implemented by (fix patch, awaiting review):* `src/modules/outbox/worker.ts` (`leaseCheck`, `recordFailure`,
+`recordSkipped`, hook `beforeProviderCall`), `src/modules/outbox/messages.ts` (`renderEvent`, `readOrder`),
+`src/modules/orders/expiry.service.ts` (`sweepExpiredOrders`, `startExpiryJob`, `stopExpiryJob`), `src/shared/shutdown.ts`
+(`closeAfterBackgroundWrites`), `src/server.ts`. Tests: `tests/outbox.test.ts` (8 new, 2 changed),
+`tests/shutdown-background.test.ts` (6).
+
 ## 1. Checkout at a glance
 
 ```

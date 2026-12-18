@@ -44,14 +44,23 @@ export async function expireIfDue(orderId: string) {
   });
 }
 
+export type SweepOptions = {
+  /** Checked before each order: true stops the sweep there (shutdown) */
+  shouldStop?: () => boolean;
+  /** Test hook: runs before each order's transaction */
+  beforeEachOrder?: () => Promise<void>;
+};
+
 /**
  * Tidy expired holds (design section 10). Correctness never depends on this: expired holds stop counting at
  * their expiry time. Each order is claimed with SKIP LOCKED in its own short transaction, so several API
  * instances can run this at once without expiring an order twice or waiting on each other.
  */
-export async function sweepExpiredOrders(limit = 100) {
+export async function sweepExpiredOrders(limit = 100, opts: SweepOptions = {}) {
   let expired = 0;
   for (let i = 0; i < limit; i++) {
+    if (opts.shouldStop?.()) break; // shutdown: stop between orders, never inside one
+    if (opts.beforeEachOrder) await opts.beforeEachOrder();
     const done = await db.transaction(async (tx) => {
       const { rows } = await tx.execute(sql`
         SELECT id, clock_timestamp() AS now FROM orders
@@ -71,11 +80,36 @@ export async function sweepExpiredOrders(limit = 100) {
 }
 
 let timer: NodeJS.Timeout | undefined;
-/** Background loop, started by server.ts (not in tests). */
-export function startExpiryJob(intervalMs = 60_000) {
+let running: Promise<void> | null = null;
+let stopping = false;
+
+/**
+ * Background loop, started by server.ts. A sweep never overlaps the previous one in this process (several API
+ * instances may still sweep at once; SKIP LOCKED keeps that safe).
+ */
+export function startExpiryJob(intervalMs = 60_000, opts: Pick<SweepOptions, 'beforeEachOrder'> = {}) {
+  stopping = false;
   timer = setInterval(() => {
-    sweepExpiredOrders().catch((err) => logger.error({ err }, 'expiry sweep failed'));
+    if (running || stopping) return;
+    running = sweepExpiredOrders(100, { shouldStop: () => stopping, beforeEachOrder: opts.beforeEachOrder })
+      .then(() => undefined, (err) => { logger.error({ err }, 'expiry sweep failed'); })
+      .finally(() => { running = null; });
   }, intervalMs);
   timer.unref();
 }
-export const stopExpiryJob = () => timer && clearInterval(timer);
+
+/**
+ * Stop the loop. A sweep already running finishes the order it is on (one short transaction) and stops before the
+ * next. Waits at most waitMs for that; resolves true if no sweep is left running, false if the limit passed.
+ */
+export async function stopExpiryJob(waitMs = 5_000): Promise<boolean> {
+  stopping = true;
+  if (timer) clearInterval(timer);
+  timer = undefined;
+  const sweep = running;
+  if (!sweep) return true;
+  return Promise.race([
+    sweep.then(() => true),
+    new Promise<boolean>((r) => setTimeout(() => r(false), waitMs).unref()),
+  ]);
+}

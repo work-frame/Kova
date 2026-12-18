@@ -98,7 +98,7 @@ describe('steps 3 to 5 and the deployment-role checks', () => {
   const target: TestTarget = { host: 'localhost', isSocket: false, port: 5433, database: 'kova_test' };
   const facts = (over: Partial<ServerFacts> = {}): ServerFacts => ({
     currentDatabase: 'kova_test', serverAddr: '127.0.0.1', serverPort: 5433, systemIdentifier: '111',
-    databases: ['kova_test', 'postgres', 'template0', 'template1'], currentUser: 'kova',
+    databases: ['kova_test', 'postgres', 'template0', 'template1'], currentUser: 'kova', superuser: false,
     deploymentRolesPresent: [], memberOfDeploymentRole: false, ...over,
   });
 
@@ -118,6 +118,7 @@ describe('steps 3 to 5 and the deployment-role checks', () => {
     refused(() => checkServerFacts(target, facts({ deploymentRolesPresent: ['kova_app'] })), /deployment role/);
     refused(() => checkServerFacts(target, facts({ currentUser: 'kova_owner' })), /deployment role kova_owner/);
     refused(() => checkServerFacts(target, facts({ memberOfDeploymentRole: true })), /member of a deployment role/);
+    refused(() => checkServerFacts(target, facts({ superuser: true })), /is a superuser/);
   });
 
   it('step 4 compares clusters, not database names', () => {
@@ -127,7 +128,8 @@ describe('steps 3 to 5 and the deployment-role checks', () => {
     refused(() => checkSameCluster({ systemIdentifier: '222', database: 'kova_test' }, { systemIdentifier: '222', database: 'kova_test' }), /same PostgreSQL cluster/);
     // different clusters, same database name: this rule passes (the other rules still apply)
     checkSameCluster({ systemIdentifier: '111', database: 'kova' }, { systemIdentifier: '999', database: 'kova' });
-    checkSameCluster({ systemIdentifier: '111', database: 'kova_test' }, null);
+    // the application cluster unknown: refused (fail closed)
+    refused(() => checkSameCluster({ systemIdentifier: '111', database: 'kova_test' }, null), /could not be identified/);
   });
 
   it('requires NODE_ENV test and DEPLOY_ENV unset or test', () => {
@@ -140,8 +142,8 @@ describe('steps 3 to 5 and the deployment-role checks', () => {
 
 describe('a failed check creates nothing; a passing one creates and grants the role', () => {
   /** A fake server that answers the check's queries and records every statement it receives */
-  function fakeServer(over: Partial<{ sysid: string; dbs: string[]; addr: string | null; roles: string[]; member: boolean; appSysid: string; appDown: boolean }> = {}) {
-    const o = { sysid: '111', dbs: ['kova_test', 'postgres', 'template0', 'template1'], addr: '127.0.0.1', roles: [] as string[], member: false, appSysid: '999', appDown: false, ...over };
+  function fakeServer(over: Partial<{ sysid: string; dbs: string[]; addr: string | null; roles: string[]; member: boolean; appSysid: string; appDown: boolean; superuser: boolean }> = {}) {
+    const o = { sysid: '111', dbs: ['kova_test', 'postgres', 'template0', 'template1'], addr: '127.0.0.1', roles: [] as string[], member: false, appSysid: '999', appDown: false, superuser: false, ...over };
     const statements: string[] = [];
     const connect: Connect = async (url) => {
       if (url.includes('/kova_app_db') && o.appDown) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ENOTRETRY' });
@@ -150,7 +152,7 @@ describe('a failed check creates nothing; a passing one creates and grants the r
         end: async () => {},
         query: async (text: string) => {
           statements.push(text);
-          if (/current_database\(\) AS db, host/.test(text)) return { rows: [{ db: 'kova_test', addr: o.addr, port: 5433, sysid: o.sysid, usr: 'kova' }] };
+          if (/current_database\(\) AS db, host/.test(text)) return { rows: [{ db: 'kova_test', addr: o.addr, port: 5433, sysid: o.sysid, usr: 'kova', superuser: o.superuser }] };
           if (/FROM pg_database/.test(text)) return { rows: o.dbs.map((datname) => ({ datname })) };
           if (/FROM pg_roles WHERE rolname = ANY/.test(text)) return { rows: o.roles.map((rolname) => ({ rolname })) };
           if (/pg_has_role\(current_user, \$1/.test(text)) return { rows: [{ m: false }] };
@@ -162,11 +164,14 @@ describe('a failed check creates nothing; a passing one creates and grants the r
     };
     return { connect, statements };
   }
-  const run = (server: ReturnType<typeof fakeServer>, testUrl = 'postgresql://kova@localhost:5433/kova_test', env: NodeJS.ProcessEnv = { NODE_ENV: 'test' }) =>
-    verifyAndPrepareTestDatabase({ testUrl, appUrl: 'postgresql://kova@localhost:5432/kova_app_db', env, connect: server.connect, lookup: async () => ['127.0.0.1'] });
+  const APP_URL = 'postgresql://kova@localhost:5432/kova_app_db';
+  const run = (server: ReturnType<typeof fakeServer>, testUrl = 'postgresql://kova@localhost:5433/kova_test', env: NodeJS.ProcessEnv = { NODE_ENV: 'test' }, appUrl: string | undefined = APP_URL) =>
+    verifyAndPrepareTestDatabase({ testUrl, appUrl, env, connect: server.connect, lookup: async () => ['127.0.0.1'] });
   const wrote = (statements: string[]) => statements.some((q) => /CREATE ROLE|GRANT/.test(q));
 
-  const failures: [string, () => ReturnType<typeof fakeServer>, string?, NodeJS.ProcessEnv?][] = [
+  const failures: [string, () => ReturnType<typeof fakeServer>, string?, NodeJS.ProcessEnv?, (string | undefined)?][] = [
+    ['DATABASE_URL missing', () => fakeServer(), undefined, undefined, ''],
+    ['test connection is a superuser', () => fakeServer({ superuser: true })],
     ['environment', () => fakeServer(), undefined, { NODE_ENV: 'development' }],
     ['URL', () => fakeServer(), 'postgresql://kova@a,b/kova_test'],
     ['host', () => fakeServer(), 'postgresql://kova@db.example.com/kova_test'],
@@ -176,13 +181,26 @@ describe('a failed check creates nothing; a passing one creates and grants the r
     ['same cluster as DATABASE_URL', () => fakeServer({ appSysid: '111' })],
     ['DATABASE_URL unreachable', () => fakeServer({ appDown: true })],
   ];
-  for (const [name, make, url, env] of failures) {
+  for (const [name, make, url, env, appUrl] of failures) {
     it(`refuses at "${name}" and sends no CREATE ROLE or GRANT`, async () => {
       const server = make();
-      await refusedAsync(run(server, url, env));
+      await refusedAsync(run(server, url, env, appUrl ?? APP_URL));
       expect(wrote(server.statements)).toBe(false);
     });
   }
+
+  it('refuses when DATABASE_URL is not set at all, before connecting to anything', async () => {
+    const server = fakeServer();
+    await refusedAsync(
+      verifyAndPrepareTestDatabase({ testUrl: 'postgresql://kova@localhost:5433/kova_test', appUrl: undefined, env: { NODE_ENV: 'test' }, connect: server.connect, lookup: async () => ['127.0.0.1'] }),
+      /DATABASE_URL is not set/);
+    expect(server.statements).toEqual([]);
+  });
+
+  it('the real test connection is not a superuser', async () => {
+    const { rows: [r] } = await pool.query('SELECT rolsuper FROM pg_roles WHERE rolname = current_user');
+    expect(r.rolsuper).toBe(false);
+  });
 
   it('when every check passes, creates the role if missing and grants it if the connection role is not a member', async () => {
     const server = fakeServer({ member: false });
@@ -265,6 +283,9 @@ describe('staging-like privileges from backend/db/roles.sql (control 1 in 4.1)',
       await c.query('BEGIN');
       await c.query(`CREATE ROLE "${owner}" NOLOGIN`);
       await c.query(`CREATE ROLE "${app}" NOLOGIN NOINHERIT`);
+      // The test connection is an ordinary role: it needs membership to set default privileges for the owner role
+      // and to SET ROLE to the app role (all rolled back below)
+      await c.query(`GRANT "${owner}", "${app}" TO CURRENT_USER`);
       for (const stmt of grantStatements(owner, app)) await c.query(stmt);
       const priv = async (table: string, p: string) =>
         (await c.query('SELECT has_table_privilege($1, $2, $3) AS ok', [app, table, p])).rows[0].ok as boolean;

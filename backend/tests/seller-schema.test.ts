@@ -391,6 +391,7 @@ describe('S3: the stock ledger (4.1, 7.3a)', () => {
     await withClient(async (c) => {
       await c.query('BEGIN');
       await c.query(`CREATE ROLE ${role} NOLOGIN`);
+      await c.query(`GRANT ${role} TO CURRENT_USER`); // the test connection is an ordinary role: SET ROLE needs membership
       await c.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
       await c.query(`GRANT TRUNCATE ON inventory_movements TO ${role}`);
       await c.query(`SET LOCAL ROLE ${role}`);

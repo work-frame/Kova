@@ -18,17 +18,20 @@ services:
 
   # Tests only: a separate PostgreSQL cluster, so the test-only reset role never touches the development cluster
   # (docs/seller-portal.md section 4.1). Data lives in memory and is empty after every restart; the test setup runs
-  # the migrations. It never uses the pgdata volume above.
+  # the migrations. It never uses the pgdata volume above. The tests connect as kova, an ordinary (non-superuser)
+  # role created by backend/docker/init-test-cluster.sql; the bootstrap superuser below only runs that script.
   postgres-test:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: kova
-      POSTGRES_PASSWORD: kova
-      POSTGRES_DB: kova_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: kova-test-bootstrap
+      POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:5433:5432"
     tmpfs:
       - /var/lib/postgresql/data
+    volumes:
+      - ./backend/docker/init-test-cluster.sql:/docker-entrypoint-initdb.d/init-test-cluster.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kova -d kova_test"]
       interval: 2s

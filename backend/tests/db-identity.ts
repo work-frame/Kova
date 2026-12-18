@@ -5,6 +5,9 @@
  * Every step must pass. Any error, timeout or unexpected value throws, and nothing is created or granted: the role is
  * created and granted only after steps 1 to 5 and the deployment-role checks have all passed.
  *
+ * Fail closed: DATABASE_URL must be set and reachable (the application cluster must be identified), and the test
+ * connection must not be a superuser (step 1 review, 2026-12-18).
+ *
  * What this proves: the test database is on a dedicated test cluster that is not the application's cluster, reached
  * through a Unix socket, a loopback address, or a host the owner configured. It does NOT prove the server runs on this
  * machine (a port forward could lead elsewhere) or that a private address belongs to Docker Compose.
@@ -152,6 +155,7 @@ export type ServerFacts = {
   systemIdentifier: string;
   databases: string[];
   currentUser: string;
+  superuser: boolean;
   deploymentRolesPresent: string[];
   memberOfDeploymentRole: boolean;
 };
@@ -159,7 +163,8 @@ export type ServerFacts = {
 export async function readServerFacts(c: Queryable): Promise<ServerFacts> {
   const { rows: [r] } = await c.query(`
     SELECT current_database() AS db, host(inet_server_addr()) AS addr, inet_server_port() AS port,
-           (SELECT system_identifier::text FROM pg_control_system()) AS sysid, current_user AS usr`);
+           (SELECT system_identifier::text FROM pg_control_system()) AS sysid, current_user AS usr,
+           (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser`);
   const { rows: dbs } = await c.query('SELECT datname FROM pg_database ORDER BY datname');
   const { rows: roles } = await c.query('SELECT rolname FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname', [DEPLOYMENT_ROLES]);
   const present = roles.map((x) => String(x.rolname));
@@ -175,6 +180,7 @@ export async function readServerFacts(c: Queryable): Promise<ServerFacts> {
     systemIdentifier: String(r.sysid),
     databases: dbs.map((x) => String(x.datname)),
     currentUser: String(r.usr),
+    superuser: r.superuser === true,
     deploymentRolesPresent: present,
     memberOfDeploymentRole: member,
   };
@@ -197,6 +203,9 @@ export function checkServerFacts(target: TestTarget, f: ServerFacts): void {
   if (extra.length) {
     refuse(`the test cluster must hold only "${target.database}" and the built-in databases, but it also holds ${extra.join(', ')} (a shared cluster)`);
   }
+  if (f.superuser) {
+    refuse(`the test connection role ${f.currentUser} is a superuser; tests must use an ordinary role (the postgres-test service creates one)`);
+  }
   if ((DEPLOYMENT_ROLES as readonly string[]).includes(f.currentUser)) refuse(`the test connection uses the deployment role ${f.currentUser}`);
   if (f.deploymentRolesPresent.length) {
     refuse(`the cluster has deployment role(s) ${f.deploymentRolesPresent.join(', ')}, so it is not a test cluster`);
@@ -206,8 +215,9 @@ export function checkServerFacts(target: TestTarget, f: ServerFacts): void {
 
 /** Step 4: roles are cluster-wide, so the test cluster must not be the application's cluster, whatever the names. */
 export function checkSameCluster(test: { systemIdentifier: string; database: string }, app: { systemIdentifier: string; database: string } | null): void {
-  if (app === null) return; // DATABASE_URL not set: nothing to compare with; step 5 still applies
-  if (test.systemIdentifier === app.systemIdentifier) {
+  // Fail closed: without the application cluster's identity nothing proves the clusters differ
+  if (app === null) refuse('the application cluster could not be identified (DATABASE_URL is not set)');
+  if (app && test.systemIdentifier === app.systemIdentifier) {
     refuse(`the test database ("${test.database}") is on the same PostgreSQL cluster as DATABASE_URL ("${app.database}"), system identifier ${test.systemIdentifier}; tests need their own cluster (the postgres-test service on port 5433)`);
   }
 }
@@ -263,6 +273,9 @@ export async function verifyAndPrepareTestDatabase(opts: CheckOptions): Promise<
   const lookup = opts.lookup ?? systemLookup;
   const connect = opts.connect ?? connectWithRetry();
   checkEnvironment(opts.env);
+  if (!opts.appUrl || opts.appUrl.trim() === '') {
+    refuse('DATABASE_URL is not set, so the application cluster cannot be identified and nothing proves the test cluster is separate');
+  }
   const target = parseTestUrl(opts.testUrl);
   await classifyHost(target, parseAllowedHosts(opts.env.TEST_DB_ALLOWED_HOSTS), lookup);
 
@@ -272,19 +285,17 @@ export async function verifyAndPrepareTestDatabase(opts: CheckOptions): Promise<
     checkServerFacts(target, facts);
 
     let app: { systemIdentifier: string; database: string } | null = null;
-    if (opts.appUrl) {
-      let appClient;
-      try {
-        appClient = await connect(opts.appUrl);
-      } catch (e) {
-        return refuse(`DATABASE_URL is set but cannot be reached (${(e as Error).message}); a difference that cannot be proven counts as the same cluster`);
-      }
-      try {
-        const { rows: [r] } = await appClient.query('SELECT (SELECT system_identifier::text FROM pg_control_system()) AS sysid, current_database() AS db');
-        app = { systemIdentifier: String(r.sysid), database: String(r.db) };
-      } finally {
-        await appClient.end().catch(() => {});
-      }
+    let appClient;
+    try {
+      appClient = await connect(opts.appUrl as string);
+    } catch (e) {
+      return refuse(`DATABASE_URL cannot be reached (${(e as Error).message}); a difference that cannot be proven counts as the same cluster`);
+    }
+    try {
+      const { rows: [r] } = await appClient.query('SELECT (SELECT system_identifier::text FROM pg_control_system()) AS sysid, current_database() AS db');
+      app = { systemIdentifier: String(r.sysid), database: String(r.db) };
+    } finally {
+      await appClient.end().catch(() => {});
     }
     checkSameCluster({ systemIdentifier: facts.systemIdentifier, database: facts.currentDatabase }, app);
 

@@ -160,9 +160,9 @@ created or granted. Every step must pass; any error, timeout or unexpected value
    `DATABASE_URL` (as read by the global setup, before the per-test setup replaces it) and read its
    `system_identifier`. **Refuse if they are equal, whatever the database names.** Both database names go into the
    error message as a diagnostic only. A physical copy of a cluster keeps the original identifier, so it is refused
-   too: a safe false positive. If `DATABASE_URL` is set but cannot be reached, stop: a difference that cannot be
-   proven counts as a match. If it is not set, there is no application cluster to compare with, and rule 5 still
-   applies.
+   too: a safe false positive. If `DATABASE_URL` is not set, or cannot be reached, stop: a difference that cannot be
+   proven counts as a match (fail closed; changed at the step 1 review, 2026-12-18, which found the earlier
+   "not set: skip" rule unsafe).
 5. **The test cluster must be dedicated to tests (revision 12).** On the test connection, list
    `pg_database`. Refuse if it holds any database other than `kova_test`, `postgres`, `template0` and `template1`.
    A shared, staging or production cluster has other databases (at least the application's), so it fails here even
@@ -188,7 +188,7 @@ would refuse that. So step 1 changes the development setup, not application code
 
 | Item | Change |
 |---|---|
-| `docker-compose.yml` | New service `postgres-test`: `postgres:16-alpine`, user `kova`, database `kova_test`, published on `localhost:5433`, data on `tmpfs` (empty on every start; test setup runs the migrations anyway). The `init-test-db.sql` mount moves from `postgres` to `postgres-test` |
+| `docker-compose.yml` | New service `postgres-test`: `postgres:16-alpine`, published on `127.0.0.1:5433`, data on `tmpfs` (empty on every start; test setup runs the migrations anyway). Changed at the step 1 review: the tests connect as `kova`, an **ordinary** role (not a superuser, no CREATEDB) that owns `kova_test` and has CREATEROLE (to create the test-only reset role after the checks pass, and temporary roles in rolled-back test transactions). `backend/docker/init-test-cluster.sql` creates it, run once at container start by the bootstrap superuser `postgres`, which is used for nothing else. Test setup refuses a superuser test connection. `init-test-db.sql` is removed |
 | `backend/.env.example` | `TEST_DATABASE_URL=postgresql://kova:kova@localhost:5433/kova_test?schema=public` |
 | The owner's machine | Update `.env` the same way and run `docker compose up -d`. The old `kova_test` database in the development volume is no longer used and can be dropped |
 | Approved test suites | Unchanged; they run against the new cluster |

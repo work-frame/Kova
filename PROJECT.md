@@ -4,7 +4,7 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-17
-Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 authorised 2026-12-18 and implemented (migration `0006_seller_portal`, separate test cluster), awaiting review. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
+Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 (migration `0006_seller_portal`, separate test cluster) APPROVED and closed 2026-12-18; step 2 not yet authorised. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -88,7 +88,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 27 ta
 | Wishlist | get, add, remove | Built |
 | Checkout + orders | checkout, list, detail, cancel, reorder; 30-minute stock holds; hold-expiry job | Built (step 3, applied) |
 | Order emails (outbox) | worker inside the API, `/health/ops`, `outbox:list`, `outbox:retry` | Built (step 4, approved 2026-12-17); SMTP for development, production provider not chosen |
-| Seller portal | application, store, members, products, variants, inventory ledger, own store orders, admin review routes | Design proposed (`docs/seller-portal.md` index + 7 parts in `docs/seller-portal/`, revision 13, APPROVED 2026-12-18); step 1 (migration 0006, test cluster) implemented, awaiting review |
+| Seller portal | application, store, members, products, variants, inventory ledger, own store orders, admin review routes | Design proposed (`docs/seller-portal.md` index + 7 parts in `docs/seller-portal/`, revision 13, APPROVED 2026-12-18); step 1 (migration 0006, test cluster) approved 2026-12-18 |
 | Admin | stores, products, orders, customers, coupons, delivery rates, outbox, stats | Planned |
 | Payments | initialize, verify, webhook, refunds | Last phase |
 
@@ -115,7 +115,7 @@ Connecting the storefront to the built APIs is phase 5.
 1. Repository audit, **done**
 2. Architecture and database design, **done, approved**
 3. Backend foundation, **done**
-4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist (Phase 1) done and accepted**; **checkout + orders (Phase 2): design revision 7 approved; steps 1 to 3 implemented, reviewed and applied (`6be1376`); step 4 (outbox worker) implemented, reviewed and approved (revision 11); amendment 7.1 proposed; G1 with payments**; **seller portal API: design revision 13 approved (2026-12-18); build step 1 implemented, awaiting review**
+4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist (Phase 1) done and accepted**; **checkout + orders (Phase 2): design revision 7 approved; steps 1 to 3 implemented, reviewed and applied (`6be1376`); step 4 (outbox worker) implemented, reviewed and approved (revision 11); amendment 7.1 proposed; G1 with payments**; **seller portal API: design revision 13 approved (2026-12-18); build step 1 approved (2026-12-18); step 2 awaiting authorisation**
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -253,11 +253,15 @@ Connecting the storefront to the built APIs is phase 5.
 - 2026-12-18: **Owner's local run of seller step 1: 330/330** (20 files), with the real Docker `postgres-test` service on port 5433, after `git am` of both patches, the `.env` change, `docker compose up -d` and `npm run db:migrate`. Not pushed.
 - 2026-12-18: **Reviewer on seller step 1: not approved, 2 issues.** (1) A missing `DATABASE_URL` skipped the same-cluster check instead of failing closed. (2) The `postgres-test` container made the test connection role a superuser. The four deviations were accepted.
 - 2026-12-18: **Seller step 1 review fixes** (separate commit). Test setup refuses when `DATABASE_URL` is not set or empty, before connecting to anything, and when the application cluster cannot be identified; it also refuses a superuser test connection. `postgres-test` now starts with a bootstrap superuser `postgres` that only runs `backend/docker/init-test-cluster.sql`, which creates `kova` as an ordinary role (NOSUPERUSER, NOCREATEDB, CREATEROLE) owning `kova_test`; `TEST_DATABASE_URL` is unchanged. Tests that switch to temporary roles first grant them to the test role (rolled back). 4 new tests (334). Design text 4.1 updated for both changes. Workspace: 334/334 three times with a non-superuser test role; a superuser test connection and an empty `DATABASE_URL` are both refused with clear messages.
+- 2026-12-18: **Reviewer approved seller step 1 (`8315cf2` + `d8bc778`)**, conditional on the owner's fresh-container check. Non-blocking note: the bootstrap superuser's password is in `docker-compose.yml`, so it is not limited to initialization; comments corrected to say so (docs-only commit).
+- 2026-12-18: **Owner's fresh-container check passed; seller step 1 APPROVED and closed.** `docker compose up -d --force-recreate postgres-test`: the entrypoint ran `init-test-cluster.sql`; `kova` is not a superuser, no CREATEDB, CREATEROLE, no replication, no BYPASSRLS; databases only `kova_test` (owner `kova`), `postgres`, `template0`, `template1`; `TEST_DATABASE_URL` uses `kova`; `npm test` 334/334 (also 334/334 after applying the fix patch). Step 2 needs its own approval. The four Claude Code findings on step 4 stay separate.
 
 ## 10. Pending tasks
 
 - Approval of design amendment 7.1 (`docs/checkout-and-orders.md`). On approval of A1: change the worker back-off to 1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 5 h with its tests, README and this file together.
-- Review of seller build step 1 (migration `0006_seller_portal`, `postgres-test` cluster, test setup with the identity check): owner's local run, then the reviewer. Step 2 needs its own approval. D5 is decided (optional now).
+- Owner pushes seller step 1 (`8315cf2`, `d8bc778` and the docs commits).
+- Decide on the four Claude Code findings on step 4 (lease re-check before send, shutdown on the last attempt, shutdown draining background writes, stale `order.created` email): fix as a separate reviewed patch.
+- Owner's authorisation of seller build step 2 (store context guard, permissions, application and admin seller review routes, `auditTx`, ledger privilege startup check).
 - G1 (payment confirmation racing checkout) before any payment feature.
 - When the email provider is chosen: its own adapter must pass the same G3 tests (abort closes the connection, same idempotency key on retry).
 - Real product photos (see known gaps).
@@ -317,7 +321,7 @@ Connecting the storefront to the built APIs is phase 5.
 
 ## 13. Testing status
 
-334 backend tests in 20 files (2026-12-18, seller step 1 with review fixes, awaiting review). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
+334 backend tests in 20 files (2026-12-18, seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
 Step 4 adds 79 in 5 files: `outbox.test.ts` 44 (worker, G3 and G4, monitoring, scripts, owner alert, end to end),
 `outbox-adapters.test.ts` 8 (G3), `outbox-bounded.test.ts` 5, `shutdown.test.ts` 6, `reset.test.ts` 16 (test reset
 and background writes). 189 + 79 = 268. The suite migrates and empties only the separate test database (`TEST_DATABASE_URL`, `kova_test`),
@@ -336,4 +340,4 @@ Not started. Hosting target not chosen. Checklist so far: external uptime monito
 
 ## Next exact task
 
-**Owner runs seller build step 1 locally (update `.env`, `docker compose up -d`, `npm run db:migrate`, `npm test`), then the reviewer checks it.** Steps 2 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.
+**Owner pushes seller step 1; then decides on the four Claude Code findings (separate fix patch) and authorises seller build step 2.** Steps 2 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.

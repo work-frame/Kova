@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '../src/db/client.js';
 import * as s from '../src/db/schema.js';
-import { app, closeConnections, makeUser, resetDatabase } from './helpers.js';
+import { app, closeConnections, insertStore, makeUser, resetDatabase } from './helpers.js';
 
 afterAll(closeConnections);
 beforeEach(resetDatabase);
@@ -12,11 +12,10 @@ const get = (path: string) => request(app).get(`/api/v1${path}`).set('X-Forwarde
 
 async function seller(status: 'APPROVED' | 'PENDING' | 'SUSPENDED' = 'APPROVED', name = 'Ikoyi Leather') {
   const owner = await makeUser();
-  const [row] = await db.insert(s.sellers).values({
+  return insertStore({
     userId: owner.id, storeName: name, slug: name.toLowerCase().replace(/\s+/g, '-'),
     contactEmail: owner.email, contactPhone: '+234 803 000 0000', businessCity: 'Ikeja', businessState: 'Lagos', status,
-  }).returning();
-  return row;
+  });
 }
 
 let catCount = 0;

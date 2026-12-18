@@ -66,25 +66,32 @@ async function main() {
   await ensureUser('adaeze.okafor@kova-demo.ng',
     { firstName: 'Adaeze', lastName: 'Okafor', phone: '+234 803 555 0142' }, 'demo-buyer-password');
 
-  // First-party store
+  // First-party store, with its OWNER member and quota guard in the same transaction (the database checks at commit
+  // that every store has exactly one owner member; docs/seller-portal.md section 5.3a)
   let [studio] = await db.select().from(s.sellers).where(eq(s.sellers.slug, 'kova-studio'));
   if (!studio) {
-    [studio] = await db
-      .insert(s.sellers)
-      .values({
-        userId: studioOwner.id,
-        storeName: 'KOVA Studio',
-        slug: 'kova-studio',
-        description: 'Precision objects for daily motion. Designed in Lagos.',
-        contactEmail: 'studio@kova.ng',
-        contactPhone: '+234 803 555 0100',
-        businessCity: 'Lekki',
-        businessState: 'Lagos',
-        commissionBps: 0, // first-party store pays no commission
-        status: 'APPROVED',
-        approvedAt: new Date(),
-      })
-      .returning();
+    studio = await db.transaction(async (tx) => {
+      const [store] = await tx
+        .insert(s.sellers)
+        .values({
+          userId: studioOwner.id,
+          storeName: 'KOVA Studio',
+          slug: 'kova-studio',
+          description: 'Precision objects for daily motion. Designed in Lagos.',
+          contactEmail: 'studio@kova.ng',
+          contactPhone: '+234 803 555 0100',
+          businessCity: 'Lekki',
+          businessState: 'Lagos',
+          commissionBps: 0, // first-party store pays no commission
+          status: 'APPROVED',
+          approvedAt: new Date(),
+          skuPrefix: 'KV', // reserved for KOVA Studio (section 7.4)
+        })
+        .returning();
+      await tx.insert(s.sellerMembers).values({ sellerId: store.id, userId: studioOwner.id, role: 'OWNER' });
+      await tx.insert(s.sellerQuotaGuards).values({ sellerId: store.id });
+      return store;
+    });
   }
 
   // Categories
@@ -165,7 +172,7 @@ async function main() {
         await tx.insert(s.productImages).values({ productId: product.id, url, alt: p.name, sortOrder: 100 + i });
       }
 
-      await tx.insert(s.productVariants).values(
+      const variants = await tx.insert(s.productVariants).values(
         p.variants.map((v) => ({
           productId: product.id,
           colorId: v.colorId ? colorIds.get(v.colorId) : null,
@@ -175,7 +182,11 @@ async function main() {
           compareAtKobo: v.compareAtPrice ? kobo(v.compareAtPrice) : null,
           stock: v.inStock ? v.stock : 0,
         })),
-      );
+      ).returning();
+      // Opening stock goes into the ledger too, so its sum equals stock from the start (section 7.3a)
+      const opening = variants.filter((v) => v.stock > 0)
+        .map((v) => ({ variantId: v.id, sellerId: studio.id, delta: v.stock, stockAfter: v.stock, reason: 'OPENING' as const }));
+      if (opening.length) await tx.insert(s.inventoryMovements).values(opening);
     });
     created++;
   }

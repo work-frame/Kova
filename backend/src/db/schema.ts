@@ -38,7 +38,12 @@ const updatedAt = () =>
 export const roleEnum = pgEnum('role', ['CUSTOMER', 'ADMIN']);
 export const userStatusEnum = pgEnum('user_status', ['ACTIVE', 'SUSPENDED']);
 export const authTokenTypeEnum = pgEnum('auth_token_type', ['REFRESH', 'PASSWORD_RESET', 'EMAIL_VERIFY']);
-export const sellerStatusEnum = pgEnum('seller_status', ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED']);
+export const sellerStatusEnum = pgEnum('seller_status', ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED', 'CLOSED']);
+/** Seller portal (docs/seller-portal.md, migration 0006) */
+export const businessTypeEnum = pgEnum('business_type', ['INDIVIDUAL', 'REGISTERED_BUSINESS']);
+export const sellerMemberRoleEnum = pgEnum('seller_member_role', ['OWNER', 'MANAGER', 'STAFF']);
+export const invitationRevokeReasonEnum = pgEnum('invitation_revoke_reason', ['REVOKED', 'EXPIRED', 'REPLACED', 'KEY_REVOKED']);
+export const inventoryReasonEnum = pgEnum('inventory_reason', ['OPENING', 'RESTOCK', 'CORRECTION', 'DAMAGED', 'RETURNED', 'SALE']);
 export const productStatusEnum = pgEnum('product_status', ['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'REJECTED', 'ARCHIVED']);
 export const couponTypeEnum = pgEnum('coupon_type', ['PERCENT', 'FIXED']);
 /** Who pays for a discount. Recorded now; payout maths is built in the payments phase. */
@@ -94,6 +99,8 @@ export const sessions = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     revokedReason: text('revoked_reason'),
+    /** Last password re-entry in this session (seller portal D10, recent sign-in check) */
+    reauthenticatedAt: timestamp('reauthenticated_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [index('sessions_user_active_idx').on(t.userId, t.revokedAt)],
@@ -125,13 +132,19 @@ export const auditEvents = pgTable(
   {
     id: id(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Store the event belongs to, for the store activity view (seller portal) */
+    sellerId: uuid('seller_id').references((): AnyPgColumn => sellers.id, { onDelete: 'set null' }),
     type: text('type').notNull(),
     ip: text('ip'),
     userAgent: text('user_agent'),
     meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  (t) => [index('audit_events_user_created_idx').on(t.userId, t.createdAt), index('audit_events_type_created_idx').on(t.type, t.createdAt)],
+  (t) => [
+    index('audit_events_user_created_idx').on(t.userId, t.createdAt),
+    index('audit_events_type_created_idx').on(t.type, t.createdAt),
+    index('audit_events_seller_created_idx').on(t.sellerId, t.createdAt),
+  ],
 );
 
 /**
@@ -209,12 +222,91 @@ export const sellers = pgTable(
     status: sellerStatusEnum('status').notNull().default('PENDING'),
     reviewNote: text('review_note'),
     approvedAt: timestamp('approved_at', { withTimezone: true }),
+    /** Start of every SKU in this store, e.g. KV (seller portal section 7.4) */
+    skuPrefix: text('sku_prefix').notNull().unique(),
+    businessType: businessTypeEnum('business_type'),
+    businessRegNumber: text('business_reg_number'),
+    termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    /** Reason for the latest reject, suspend or close */
+    statusReason: text('status_reason'),
+    resubmissions: integer('resubmissions').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index('sellers_status_idx').on(t.status),
     check('sellers_commission_range', sql`${t.commissionBps} BETWEEN 0 AND 10000`),
+    check('sellers_sku_prefix_format', sql`${t.skuPrefix} ~ '^[A-Z0-9]{2,6}$'`),
+    check('sellers_resubmissions_range', sql`${t.resubmissions} BETWEEN 0 AND 3`),
+  ],
+);
+
+/**
+ * Who works for a store. A user belongs to at most one store. Exactly one OWNER per store, and it is
+ * sellers.user_id (partial unique index here, deferred trigger seller_owner_check in migration 0006).
+ * D8: ADMIN accounts can never be members (triggers in migration 0006).
+ */
+export const sellerMembers = pgTable(
+  'seller_members',
+  {
+    sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
+    userId: uuid('user_id').notNull().unique().references(() => users.id, { onDelete: 'restrict' }),
+    role: sellerMemberRoleEnum('role').notNull(),
+    addedBy: uuid('added_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sellerId, t.userId] }),
+    uniqueIndex('seller_members_one_owner_idx').on(t.sellerId).where(sql`${t.role} = 'OWNER'`),
+  ],
+);
+
+/** One row per store, only ever locked (FOR UPDATE) to serialize quota checks; never updated. */
+export const sellerQuotaGuards = pgTable('seller_quota_guards', {
+  sellerId: uuid('seller_id').primaryKey().references(() => sellers.id, { onDelete: 'cascade' }),
+});
+
+/** Invitation token keys withdrawn after a suspected leak (seller portal 6.2c). */
+export const invitationKeyRevocations = pgTable(
+  'invitation_key_revocations',
+  {
+    keyId: text('key_id').primaryKey(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    reason: text('reason').notNull(),
+    operator: text('operator').notNull(),
+    invitationsRevoked: integer('invitations_revoked').notNull().default(0),
+  },
+  (t) => [check('invitation_key_revocations_count_nonneg', sql`${t.invitationsRevoked} >= 0`)],
+);
+
+/** Store invitations. Only the SHA-256 of the emailed token is stored; the token is derived again when sending. */
+export const sellerInvitations = pgTable(
+  'seller_invitations',
+  {
+    id: id(),
+    sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: sellerMemberRoleEnum('role').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    tokenKeyId: text('token_key_id').notNull(),
+    invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    acceptedBy: uuid('accepted_by').references(() => users.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokeReason: invitationRevokeReasonEnum('revoke_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('seller_invitations_not_owner', sql`${t.role} <> 'OWNER'`),
+    check('seller_invitations_email_lower', sql`${t.email} = lower(${t.email})`),
+    check('seller_invitations_revoke_pair', sql`(${t.revokedAt} IS NULL) = (${t.revokeReason} IS NULL)`),
+    check('seller_invitations_accept_or_revoke', sql`NOT (${t.acceptedAt} IS NOT NULL AND ${t.revokedAt} IS NOT NULL)`),
+    uniqueIndex('seller_invitations_one_open_idx').on(t.sellerId, t.email)
+      .where(sql`${t.acceptedAt} IS NULL AND ${t.revokedAt} IS NULL`),
   ],
 );
 
@@ -258,6 +350,9 @@ export const products = pgTable(
     specifications: jsonb('specifications').$type<{ label: string; value: string }[]>().notNull().default([]),
     status: productStatusEnum('status').notNull().default('DRAFT'),
     reviewNote: text('review_note'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
     isFeatured: boolean('is_featured').notNull().default(false),
     /** Merchandising flags set by admins. Best sellers switch to real sales data once orders exist. */
     isTrending: boolean('is_trending').notNull().default(false),
@@ -288,7 +383,11 @@ export const productColors = pgTable(
     hex: text('hex').notNull(),
     sortOrder: integer('sort_order').notNull().default(0),
   },
-  (t) => [uniqueIndex('product_colors_product_code_idx').on(t.productId, t.code)],
+  (t) => [
+    uniqueIndex('product_colors_product_code_idx').on(t.productId, t.code),
+    // target of the composite keys that tie variants and images to their own product's colours
+    unique('product_colors_product_id_uq').on(t.productId, t.id),
+  ],
 );
 
 export const productSizes = pgTable(
@@ -301,7 +400,10 @@ export const productSizes = pgTable(
     detail: text('detail'),
     sortOrder: integer('sort_order').notNull().default(0),
   },
-  (t) => [uniqueIndex('product_sizes_product_code_idx').on(t.productId, t.code)],
+  (t) => [
+    uniqueIndex('product_sizes_product_code_idx').on(t.productId, t.code),
+    unique('product_sizes_product_id_uq').on(t.productId, t.id),
+  ],
 );
 
 /** What a buyer actually purchases: one colour + size, with its own SKU, price and stock. */
@@ -310,8 +412,12 @@ export const productVariants = pgTable(
   {
     id: id(),
     productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
-    colorId: uuid('color_id').references(() => productColors.id, { onDelete: 'set null' }),
-    sizeId: uuid('size_id').references(() => productSizes.id, { onDelete: 'set null' }),
+    /**
+     * Composite keys (product_id, color_id) and (product_id, size_id) to the same product's colours and sizes,
+     * ON DELETE SET NULL (color_id) / (size_id). Hand-written in migration 0006: Drizzle can't express the column list.
+     */
+    colorId: uuid('color_id'),
+    sizeId: uuid('size_id'),
     sku: text('sku').notNull().unique(),
     priceKobo: bigint('price_kobo', { mode: 'number' }).notNull(),
     compareAtKobo: bigint('compare_at_kobo', { mode: 'number' }),
@@ -338,12 +444,46 @@ export const productImages = pgTable(
   {
     id: id(),
     productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
-    colorId: uuid('color_id').references(() => productColors.id, { onDelete: 'set null' }),
+    /** Composite key (product_id, color_id) to the same product's colour, ON DELETE SET NULL (color_id); migration 0006 */
+    colorId: uuid('color_id'),
     url: text('url').notNull(),
     alt: text('alt').notNull(),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (t) => [index('product_images_product_idx').on(t.productId)],
+);
+
+/**
+ * Stock ledger: one row per stock change, never updated or deleted (append-only and TRUNCATE triggers in
+ * migration 0006). Every foreign key is RESTRICT. The store must be the variant's product's store (trigger).
+ */
+export const inventoryMovements = pgTable(
+  'inventory_movements',
+  {
+    id: id(),
+    variantId: uuid('variant_id').notNull().references(() => productVariants.id, { onDelete: 'restrict' }),
+    sellerId: uuid('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
+    delta: integer('delta').notNull(),
+    stockAfter: integer('stock_after').notNull(),
+    reason: inventoryReasonEnum('reason').notNull(),
+    note: text('note'),
+    /** Null for system writes (OPENING backfill, SALE) */
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    /** SALE rows only */
+    orderId: uuid('order_id').references((): AnyPgColumn => orders.id, { onDelete: 'restrict' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('inventory_movements_variant_created_idx').on(t.variantId, t.createdAt),
+    index('inventory_movements_seller_created_idx').on(t.sellerId, t.createdAt),
+    check('inventory_movements_delta_nonzero', sql`${t.delta} <> 0`),
+    check('inventory_movements_stock_after_nonneg', sql`${t.stockAfter} >= 0`),
+    check('inventory_movements_note_length', sql`char_length(${t.note}) <= 200`),
+    check('inventory_movements_direction', sql`(${t.reason} IN ('OPENING', 'RESTOCK', 'RETURNED') AND ${t.delta} > 0)
+      OR (${t.reason} IN ('DAMAGED', 'SALE') AND ${t.delta} < 0)
+      OR (${t.reason} = 'CORRECTION')`),
+    check('inventory_movements_sale_order', sql`(${t.reason} = 'SALE') = (${t.orderId} IS NOT NULL)`),
+  ],
 );
 
 export const reviews = pgTable(
@@ -553,6 +693,7 @@ export const sellerOrders = pgTable(
     /** Buyer is the store's owner: excluded from sales counts, rankings and rewards; listed for admin review */
     isSelfPurchase: boolean('is_self_purchase').notNull().default(false),
     trackingNumber: text('tracking_number'),
+    carrier: text('carrier'),
     shippedAt: timestamp('shipped_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
     createdAt: createdAt(),
@@ -604,7 +745,10 @@ export const orderEvents = pgTable(
     actorUserId: uuid('actor_user_id'),
     createdAt: createdAt(),
   },
-  (t) => [index('order_events_order_created_idx').on(t.orderId, t.createdAt)],
+  (t) => [
+    index('order_events_order_created_idx').on(t.orderId, t.createdAt),
+    index('order_events_seller_order_created_idx').on(t.sellerOrderId, t.createdAt),
+  ],
 );
 
 /** Payment attempts for an order (built in the payments phase). Paid only after server-side verification. */

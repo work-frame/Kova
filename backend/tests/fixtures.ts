@@ -1,15 +1,15 @@
 /** Marketplace test data: stores, categories, products with variants, delivery rates, coupons. */
 import { db } from '../src/db/client.js';
 import * as s from '../src/db/schema.js';
-import { makeUser } from './helpers.js';
+import { insertStore, makeUser } from './helpers.js';
 
 export async function makeStore(name: string, status: 'APPROVED' | 'PENDING' | 'SUSPENDED' = 'APPROVED') {
   const owner = await makeUser();
-  const [store] = await db.insert(s.sellers).values({
+  const store = await insertStore({
     userId: owner.id, storeName: name, slug: name.toLowerCase().replace(/\s+/g, '-'),
     contactEmail: `${name.replace(/\s+/g, '').toLowerCase()}@stores.test`, contactPhone: '+234 803 000 0000',
     businessCity: 'Ikeja', businessState: 'Lagos', status, commissionBps: 1200,
-  }).returning();
+  });
   return { store, owner };
 }
 

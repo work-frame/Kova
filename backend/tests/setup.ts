@@ -4,7 +4,11 @@ import { existsSync } from 'node:fs';
 if (existsSync('.env')) process.loadEnvFile('.env');
 process.env.NODE_ENV = 'test';
 process.env.LOG_LEVEL = 'silent';
-if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+if (process.env.TEST_DATABASE_URL) {
+  // Keep the application database URL for the test-database safety tests (tests/test-db-safety.test.ts)
+  process.env.KOVA_APP_DATABASE_URL ??= process.env.DATABASE_URL ?? '';
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+}
 // isolated Redis database for tests (flushed between tests)
 process.env.REDIS_URL = (process.env.REDIS_URL ?? 'redis://localhost:6379').replace(/\/\d+$/, '') + '/15';
 process.env.CORS_ORIGIN = 'http://localhost:5173';

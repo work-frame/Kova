@@ -5,7 +5,7 @@ import { db, pool } from '../src/db/client.js';
 import * as s from '../src/db/schema.js';
 import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from '../src/db/errors.js';
 import { bpsOf, toKobo, toNaira } from '../src/shared/money.js';
-import { resetDatabase } from './helpers.js';
+import { insertStore, resetDatabase } from './helpers.js';
 
 afterAll(() => pool.end());
 beforeEach(() => resetDatabase());
@@ -13,10 +13,10 @@ beforeEach(() => resetDatabase());
 async function makeStore() {
   const [user] = await db.insert(s.users)
     .values({ email: 'seller@test.ng', passwordHash: 'x', firstName: 'Ada', lastName: 'Obi' }).returning();
-  const [seller] = await db.insert(s.sellers).values({
+  const seller = await insertStore({
     userId: user.id, storeName: 'Ada Bags', slug: 'ada-bags', contactEmail: 'seller@test.ng',
     contactPhone: '+2348030000000', businessCity: 'Ikeja', businessState: 'Lagos',
-  }).returning();
+  });
   const [category] = await db.insert(s.categories).values({ slug: 'carry', name: 'Carry' }).returning();
   const [product] = await db.insert(s.products).values({
     sellerId: seller.id, categoryId: category.id, slug: 'tote', name: 'Tote', subtitle: 's', description: 'd',

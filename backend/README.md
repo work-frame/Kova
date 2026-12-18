@@ -13,7 +13,7 @@ cp .env.example .env          # then set the two JWT secrets (openssl rand -hex 
 npm install
 npm run db:migrate            # create tables
 npm run db:seed               # load the catalogue, admin and demo accounts
-npm test                      # integration tests against kova_test
+npm test                      # integration tests against kova_test (postgres-test, port 5433)
 npm run dev                   # http://localhost:4000/api/v1  · docs: http://localhost:4000/api/docs
 ```
 

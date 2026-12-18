@@ -1,7 +1,7 @@
 import request from 'supertest';
 import argon2 from 'argon2';
 import { pool, db } from '../src/db/client.js';
-import { users } from '../src/db/schema.js';
+import { sellerMembers, sellerQuotaGuards, sellers, users } from '../src/db/schema.js';
 import { redis } from '../src/shared/redis.js';
 import { testOutbox } from '../src/shared/mailer.js';
 import { createApp } from '../src/app.js';
@@ -130,6 +130,22 @@ export async function makeUser(overrides: Partial<typeof users.$inferInsert> = {
     .values({ email: `user${Math.random().toString(36).slice(2, 8)}@test.ng`, passwordHash: passwordHashCache, firstName: 'Ada', lastName: 'Obi', ...overrides })
     .returning();
   return u;
+}
+
+let storeSeq = 0;
+/**
+ * Insert a store the way the application will (docs/seller-portal.md 5.3a): the store, its OWNER member and its
+ * quota guard in one transaction, because the database checks at commit that every store has exactly one owner.
+ * Each store gets its own SKU prefix unless one is given.
+ */
+export async function insertStore(values: Omit<typeof sellers.$inferInsert, 'skuPrefix'> & { skuPrefix?: string }) {
+  return db.transaction(async (tx) => {
+    const skuPrefix = values.skuPrefix ?? `T${(++storeSeq).toString(36).toUpperCase().padStart(4, '0')}`;
+    const [store] = await tx.insert(sellers).values({ ...values, skuPrefix }).returning();
+    await tx.insert(sellerMembers).values({ sellerId: store.id, userId: store.userId, role: 'OWNER' });
+    await tx.insert(sellerQuotaGuards).values({ sellerId: store.id });
+    return store;
+  });
 }
 
 /** Extract the refresh cookie value from a response */

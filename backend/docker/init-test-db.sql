@@ -1,1 +1,0 @@
-CREATE DATABASE kova_test;

@@ -36,7 +36,7 @@ cd Kova
 docker compose up -d
 ```
 
-That starts Postgres on 5432, Redis on 6379 and Mailpit on 8025.
+That starts Postgres on 5432, a separate test Postgres on 5433 (empty after every restart), Redis on 6379 and Mailpit on 8025.
 
 **API** (terminal 1):
 
@@ -81,7 +81,7 @@ cd backend
 npm test
 ```
 
-268 tests run against a separate `kova_test` database and Redis database 15, so your development data is never touched.
+The tests run against `kova_test` on its own PostgreSQL server (the `postgres-test` service on port 5433) and Redis database 15, so your development data is never touched. The test setup refuses to start if the test database is on the same server as `DATABASE_URL`.
 They cover sign-in abuse limits, session theft detection, CSRF, mass assignment, access to other customers' data, catalogue visibility, multi-store bag totals, VAT, delivery, coupon previews, price-change notices, checkout races (last unit, last coupon use, repeated requests), stock holds and expiry, the order email worker
 (timeouts against real SMTP and HTTP servers, crashed and paused workers, the 8-attempt limit), and the database rules
 that block duplicate orders, payments and webhooks.

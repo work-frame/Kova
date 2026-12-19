@@ -4,7 +4,7 @@ import { db } from '../../db/client.js';
 import * as s from '../../db/schema.js';
 import { logger } from '../../shared/logger.js';
 import { SendAbortedError, type EmailAdapter } from './adapters.js';
-import { isSkip, messageIdFor, renderEvent, type OutboxRow } from './messages.js';
+import { isSkip, messageIdFor, renderEvent, stillWanted, type OutboxRow } from './messages.js';
 
 /**
  * Outbox worker: claim, lease, send, record (design section 2a, gates G3 and G4).
@@ -15,8 +15,9 @@ import { isSkip, messageIdFor, renderEvent, type OutboxRow } from './messages.js
  *   is held. The lease is checked twice: before rendering, and again after rendering, right before the provider call.
  *   Each time it must still have send timeout + margin left, otherwise the event is released unsent with its attempt
  *   given back. (Rendering can itself take up to the send timeout, so one check before rendering is not enough.)
- * - An email that must not go out any more (renderEvent returns a skip, e.g. order.created after the order expired)
- *   is recorded as SENT with last_error 'not sent: <reason>' and nothing is sent.
+ * - An email that no longer applies (e.g. order.created after the order expired) is recorded SKIPPED, with
+ *   skipped_at and skipped_reason, and nothing is sent; sent_at stays NULL. It is checked when rendering and again
+ *   immediately before the last lease check and the provider call.
  * - A send interrupted by shutdown is retried. On the final attempt the attempt is given back instead of ending the
  *   event FAILED: a routine restart must never fail an email for good.
  * - Record: one short UPDATE per event, guarded by lease_owner = me AND status = 'SENDING' (fencing). A guard that
@@ -180,11 +181,11 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
     return r.rowCount ? ('retried' as const) : leaseLost(e, 'record_retry');
   }
 
-  /** The email must not go out any more (see renderEvent): record it as done without sending */
+  /** The email no longer applies (see renderEvent and stillWanted): record it SKIPPED, never SENT, without sending */
   async function recordSkipped(e: OutboxRow, reason: string) {
     const r = await db.execute(sql`
-      UPDATE outbox_events SET status = 'SENT', sent_at = now(), lease_owner = NULL, lease_until = NULL,
-             last_error = ${`not sent: ${reason}`.slice(0, 500)}
+      UPDATE outbox_events SET status = 'SKIPPED', skipped_at = now(), skipped_reason = ${reason.slice(0, 500)},
+             lease_owner = NULL, lease_until = NULL
       WHERE id = ${e.id} AND lease_owner = ${me} AND status = 'SENDING'`);
     if (!r.rowCount) return leaseLost(e, 'record_skipped');
     logger.info({ eventId: e.id, type: e.type, aggregateId: e.aggregateId, reason }, 'outbox.not_sent');
@@ -244,7 +245,17 @@ export function createOutboxWorker(adapter: EmailAdapter, settings: OutboxSettin
       }
       if (isSkip(mail)) return recordSkipped(e, mail.skip);
       if (hooks.beforeSend) await bounded(hooks.beforeSend(e), ctl.signal);
-      // Rendering may have used up to the send timeout: check again, right before the provider call
+      // The order may have changed while the email was built: ask again whether it still applies
+      let late;
+      try {
+        const recheckSignal = AbortSignal.any([ctl.signal, AbortSignal.timeout(settings.sendTimeoutMs)]);
+        late = await bounded(stillWanted(e, settings.sendTimeoutMs, recheckSignal), ctl.signal, settings.sendTimeoutMs, 'recheck');
+      } catch (err) {
+        if (err instanceof StageAborted) throw err;
+        return recordFailure(e, `recheck: ${(err as Error).message}`);
+      }
+      if (late) return recordSkipped(e, late.skip);
+      // Rendering and the recheck may have used lease time: check again, as the last step before the provider call
       const second = await leaseCheck(e, ctl, 'pre_send_check');
       if (second) return second;
       if (hooks.beforeProviderCall) await bounded(hooks.beforeProviderCall(e), ctl.signal);

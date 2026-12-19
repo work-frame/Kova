@@ -192,14 +192,21 @@ and events for one order are not delivered in order, so a delayed or retried `or
 hold your items for 30 minutes") could arrive after the order expired or was cancelled, even after the
 `order.expired` email. Now `order.created` is sent only while the order is still awaiting payment: status
 `PENDING_PAYMENT` and its hold not yet passed (the same rule the order pages use). Otherwise nothing is sent and the
-event is recorded `SENT` with `last_error = 'not sent: order no longer awaiting payment'` and log `outbox.not_sent`.
-This adds a "not sent" outcome to the worker (the seller design's invitation email does not need it and still uses
-its no-link notice).
+event is recorded with a new terminal status **`SKIPPED`** (migration `0007_outbox_skipped`), with `skipped_at` and
+`skipped_reason = 'order no longer awaiting payment'`, log `outbox.not_sent`. `sent_at` stays NULL: `SENT` always
+means the provider accepted the email (revised at review: the first version recorded `SENT` with a note, which the
+reviewer rejected). A CHECK keeps `SKIPPED` consistent (time and reason set exactly when `SKIPPED`, never `sent_at`).
+The check runs twice: when the email is built, and again immediately before the last lease check and the provider
+call (`stillWanted`), because the order can be cancelled or expire while the email is built. A change after that last
+read is not caught; nothing can make an external send atomic with a database read. `outbox:list --status SKIPPED`
+shows them with the reason; `outbox:retry` never resets them (only `FAILED`); `/health/ops` does not count them as
+problems. The seller design's invitation email does not need `SKIPPED` and still uses its no-link notice.
 
-*Implemented by (fix patch, awaiting review):* `src/modules/outbox/worker.ts` (`leaseCheck`, `recordFailure`,
-`recordSkipped`, hook `beforeProviderCall`), `src/modules/outbox/messages.ts` (`renderEvent`, `readOrder`),
+*Implemented by (fix patch, awaiting review):* `drizzle/0007_outbox_skipped.sql`, `src/modules/outbox/worker.ts`
+(`leaseCheck`, `recordFailure`, `recordSkipped`, hook `beforeProviderCall`), `src/modules/outbox/messages.ts`
+(`renderEvent`, `stillWanted`, `readOrder`), `src/modules/outbox/ops.ts` (`listEvents`),
 `src/modules/orders/expiry.service.ts` (`sweepExpiredOrders`, `startExpiryJob`, `stopExpiryJob`), `src/shared/shutdown.ts`
-(`closeAfterBackgroundWrites`), `src/server.ts`. Tests: `tests/outbox.test.ts` (8 new, 2 changed),
+(`closeAfterBackgroundWrites`), `src/server.ts`. Tests: `tests/outbox.test.ts` (11 new, 2 changed),
 `tests/shutdown-background.test.ts` (6).
 
 ## 1. Checkout at a glance

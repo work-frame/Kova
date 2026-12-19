@@ -100,8 +100,22 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
  * The order is read as it is NOW, and events for one order are not delivered in order (retries back off). So
  * order.created is only sent while the order is still awaiting payment (PENDING_PAYMENT and its hold not yet expired,
  * the same rule the order pages use). Otherwise it returns a skip: a late "we hold your items" email after the order
- * expired or was cancelled would be wrong. The worker records a skip without sending anything.
+ * expired or was cancelled would be wrong. The worker records the event SKIPPED without sending anything. The worker
+ * asks again just before the provider call (stillWanted), because the order can change while the email is built.
  */
+/**
+ * Final eligibility check, run by the worker immediately before its last lease check and the provider call. Returns a
+ * skip if the email no longer applies; null if it should go out. Only order.created depends on the order's state.
+ */
+export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<SkipMail | null> {
+  if (event.type !== 'order.created') return null;
+  const orderId = String((event.payload as { orderId?: unknown }).orderId ?? '');
+  if (!orderId) throw new Error(`event ${event.id} has no orderId`);
+  const o = await readOrder(orderId, timeoutMs, signal, opts);
+  if (!o) throw new Error(`order ${orderId} not found`);
+  return o.awaitingPayment ? null : { skip: 'order no longer awaiting payment' };
+}
+
 export async function renderEvent(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail | SkipMail> {
   const o = await readOrder(event.aggregateId, timeoutMs, signal, opts);
   if (!o) throw new Error(`order ${event.aggregateId} not found`);

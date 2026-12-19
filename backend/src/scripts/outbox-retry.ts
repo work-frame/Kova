@@ -2,7 +2,7 @@
  * npm run outbox:retry -- <eventId> [<eventId> ...]
  * npm run outbox:retry -- --all-failed            (shows what would be retried)
  * npm run outbox:retry -- --all-failed --yes      (does it)
- * Resets FAILED events to PENDING with attempts 0, due now. Never touches PENDING, SENDING or SENT events.
+ * Resets FAILED events to PENDING with attempts 0, due now. Never touches PENDING, SENDING, SENT or SKIPPED events.
  * Every reset is written to audit_events.
  */
 import { pool } from '../db/client.js';

@@ -40,11 +40,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** outbox:list. Newest first; joins the order number so a person can find the customer's order. */
 export async function listEvents(opts: { status?: string; limit?: number } = {}) {
   const status = opts.status?.toUpperCase();
-  if (status && !['PENDING', 'SENDING', 'SENT', 'FAILED'].includes(status)) throw new Error(`Unknown status "${opts.status}". Use PENDING, SENDING, SENT or FAILED.`);
+  if (status && !['PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED'].includes(status)) throw new Error(`Unknown status "${opts.status}". Use PENDING, SENDING, SENT, FAILED or SKIPPED.`);
   const lim = Math.min(Math.max(opts.limit ?? 50, 1), 500);
   const { rows } = await db.execute(sql`
     SELECT e.id, e.type, o.order_number AS "orderNumber", e.status, e.attempts, e.last_error AS "lastError",
-           e.created_at AS "createdAt", e.next_attempt_at AS "nextAttemptAt", e.sent_at AS "sentAt"
+           e.created_at AS "createdAt", e.next_attempt_at AS "nextAttemptAt", e.sent_at AS "sentAt",
+           e.skipped_at AS "skippedAt", e.skipped_reason AS "skippedReason"
     FROM outbox_events e LEFT JOIN orders o ON o.id = e.aggregate_id
     WHERE ${status ? sql`e.status = ${status}` : sql`true`}
     ORDER BY e.created_at DESC LIMIT ${lim}`);

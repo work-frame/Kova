@@ -49,7 +49,8 @@ export const couponTypeEnum = pgEnum('coupon_type', ['PERCENT', 'FIXED']);
 /** Who pays for a discount. Recorded now; payout maths is built in the payments phase. */
 export const couponFundingEnum = pgEnum('coupon_funding', ['PLATFORM', 'SELLER', 'SHARED']);
 export const stockReservationStatusEnum = pgEnum('stock_reservation_status', ['ACTIVE', 'CONSUMED', 'RELEASED']);
-export const outboxStatusEnum = pgEnum('outbox_status', ['PENDING', 'SENDING', 'SENT', 'FAILED']);
+/** SKIPPED: deliberately not sent because the email no longer applies (e.g. order.created after the order expired) */
+export const outboxStatusEnum = pgEnum('outbox_status', ['PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED']);
 export const shippingZoneEnum = pgEnum('shipping_zone', ['DOMESTIC', 'INTERNATIONAL']);
 export const orderStatusEnum = pgEnum('order_status', [
   'PENDING_PAYMENT', 'PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED',
@@ -829,12 +830,19 @@ export const outboxEvents = pgTable(
     lastError: text('last_error'),
     createdAt: createdAt(),
     sentAt: timestamp('sent_at', { withTimezone: true }),
+    /** Set only for SKIPPED: when and why the email was deliberately not sent (sent_at stays NULL) */
+    skippedAt: timestamp('skipped_at', { withTimezone: true }),
+    skippedReason: text('skipped_reason'),
   },
   (t) => [
     index('outbox_events_due_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'PENDING'`),
     index('outbox_events_lease_idx').on(t.leaseUntil).where(sql`${t.status} = 'SENDING'`),
     check('outbox_lease_consistent', sql`(${t.status} = 'SENDING' AND ${t.leaseOwner} IS NOT NULL AND ${t.leaseUntil} IS NOT NULL) OR (${t.status} <> 'SENDING' AND ${t.leaseOwner} IS NULL AND ${t.leaseUntil} IS NULL)`),
     check('outbox_attempts_nonneg', sql`${t.attempts} >= 0`),
+    // status::text, not the enum literal: the migration that adds SKIPPED cannot use the new value in the same transaction
+    check('outbox_skipped_consistent', sql`(${t.status}::text = 'SKIPPED') = (${t.skippedAt} IS NOT NULL)
+      AND (${t.status}::text = 'SKIPPED') = (${t.skippedReason} IS NOT NULL)
+      AND (${t.status}::text <> 'SKIPPED' OR ${t.sentAt} IS NULL)`),
   ],
 );
 

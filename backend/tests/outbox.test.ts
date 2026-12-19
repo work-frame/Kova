@@ -866,7 +866,7 @@ describe('owner alert: failures and hangs never crash the API or outlive shutdow
 describe('order.created is never sent after the order stopped awaiting payment', () => {
   const info = () => vi.spyOn(logger, 'info');
 
-  it('an order that was cancelled or expired before its order.created email went out: nothing sent, recorded as not sent', async () => {
+  it('an order that was cancelled or expired before its order.created email went out: nothing sent, recorded SKIPPED (never SENT)', async () => {
     const spy = info();
     const { srv, adapter } = await smtpServer();
     const [cancelled, expired] = await events(2);
@@ -875,7 +875,9 @@ describe('order.created is never sent after the order stopped awaiting payment',
     expect(await worker(adapter).runOnce()).toMatchObject({ claimed: 2, notSent: 2, sent: 0, retried: 0 });
     expect(srv.messages).toHaveLength(0);
     for (const e of [cancelled, expired]) {
-      expect(await row(e.id)).toMatchObject({ status: 'SENT', leaseOwner: null, lastError: 'not sent: order no longer awaiting payment' });
+      const r = await row(e.id);
+      expect(r).toMatchObject({ status: 'SKIPPED', leaseOwner: null, sentAt: null, skippedReason: 'order no longer awaiting payment' });
+      expect(r.skippedAt).toBeInstanceOf(Date);
     }
     expect(logged(spy, 'outbox.not_sent')).toHaveLength(2);
   });
@@ -899,7 +901,46 @@ describe('order.created is never sent after the order stopped awaiting payment',
     expect(await worker(adapter).runOnce()).toMatchObject({ claimed: 2, sent: 1, notSent: 1 });
     expect(srv.messages).toHaveLength(1);
     expect(srv.messages[0].messageId).toBe(messageIdFor(expiredEvent.id));
-    expect(await row(created.id)).toMatchObject({ status: 'SENT', lastError: 'not sent: order no longer awaiting payment' });
+    // SKIPPED, not SENT; the first attempt's provider error stays as history
+    expect(await row(created.id)).toMatchObject({ status: 'SKIPPED', sentAt: null, skippedReason: 'order no longer awaiting payment', lastError: expect.stringContaining('mailbox unavailable') });
+  });
+
+  it('an order cancelled while its email is being built: the final check before the provider call skips it', async () => {
+    const { srv, adapter } = await smtpServer();
+    const [e] = await events(1);
+    const w = worker(adapter, {
+      // rendering saw the order still awaiting payment; it is cancelled before the provider call
+      beforeSend: async () => { await db.update(s.orders).set({ status: 'CANCELLED' }).where(eq(s.orders.id, e.aggregateId)); },
+    });
+    expect(await w.runOnce()).toMatchObject({ claimed: 1, notSent: 1, sent: 0 });
+    expect(srv.messages).toHaveLength(0);
+    expect(await row(e.id)).toMatchObject({ status: 'SKIPPED', sentAt: null, skippedReason: 'order no longer awaiting payment' });
+  });
+
+  it('the database refuses an inconsistent SKIPPED row: no reason, no time, or a sent_at', async () => {
+    const [e] = await events(1);
+    const set = (v: Partial<typeof s.outboxEvents.$inferInsert>) => db.update(s.outboxEvents).set(v).where(eq(s.outboxEvents.id, e.id));
+    await expect(set({ status: 'SKIPPED' })).rejects.toMatchObject({ cause: { code: '23514' } });
+    await expect(set({ status: 'SKIPPED', skippedAt: new Date() })).rejects.toMatchObject({ cause: { code: '23514' } });
+    await expect(set({ status: 'SKIPPED', skippedAt: new Date(), skippedReason: 'x', sentAt: new Date() })).rejects.toMatchObject({ cause: { code: '23514' } });
+    await expect(set({ status: 'SENT', skippedReason: 'x' })).rejects.toMatchObject({ cause: { code: '23514' } });
+    await set({ status: 'SKIPPED', skippedAt: new Date(), skippedReason: 'x' });
+  });
+
+  it('outbox:list shows SKIPPED events with their reason; outbox:retry never resets them; /health/ops is not affected', async () => {
+    const { adapter } = await smtpServer();
+    const [e] = await events(1);
+    await db.update(s.orders).set({ status: 'CANCELLED' }).where(eq(s.orders.id, e.aggregateId));
+    await worker(adapter).runOnce();
+    const listed = await listEvents({ status: 'skipped' });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ id: e.id, status: 'SKIPPED', sentAt: null, skippedReason: 'order no longer awaiting payment' });
+    expect(await listEvents({ status: 'sent' })).toHaveLength(0);
+    const r = await retryEvents({ ids: [e.id] });
+    expect(r.reset).toHaveLength(0);
+    expect(r.skipped).toEqual([{ id: e.id, status: 'SKIPPED' }]);
+    expect((await row(e.id)).status).toBe('SKIPPED');
+    expect((await ops()).body).toMatchObject({ ok: true, outboxFailed: 0 });
   });
 
   it('order.created for an order still awaiting payment is sent as before', async () => {

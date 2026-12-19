@@ -50,6 +50,13 @@
       "when": 1797624786524,
       "tag": "0006_seller_portal",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797682284525,
+      "tag": "0007_outbox_skipped",
+      "breakpoints": true
     }
   ]
 }

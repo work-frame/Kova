@@ -261,12 +261,13 @@ Connecting the storefront to the built APIs is phase 5.
 - 2026-12-19: **Step 4 fixes, revision 2** (second commit, awaiting review). Migration `0007_outbox_skipped`: outbox status `SKIPPED` with `skipped_at` and `skipped_reason`, `sent_at` stays NULL, CHECK `outbox_skipped_consistent`. The worker checks again whether the email still applies (`stillWanted`) immediately before its last lease check and the provider call. `outbox:list` shows `SKIPPED` with the reason; `outbox:retry` never resets it; `/health/ops` unaffected. 3 new tests (351); B4 tests now expect `SKIPPED`. Full suite 351/351 three times. The only background writes are `audit` and `touchSession`, both tracked.
 - 2026-12-19: **Reviewer on revision 2:** B1, B2, B3 and the `SKIPPED` status approved; one correction: `stillWanted` read the order from `payload.orderId` while `renderEvent` uses `aggregate_id`.
 - 2026-12-19: **Step 4 fixes, revision 3** (third commit, awaiting review). `stillWanted` reads `event.aggregateId`, the same order as rendering. New test: payload names a different order still awaiting payment while the event's own order is cancelled after rendering; nothing is sent (fails against revision 2, passes now). Full suite 352/352 twice.
+- 2026-12-19: **Reviewer APPROVED the step 4 fixes (all three commits, amendment 7.2).** Push allowed. Seller step 2 still needs the owner's approval.
 
 ## 10. Pending tasks
 
 - Approval of design amendment 7.1 (`docs/checkout-and-orders.md`). On approval of A1: change the worker back-off to 1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 5 h with its tests, README and this file together.
 - Owner pushes seller step 1 (`8315cf2`, `d8bc778` and the docs commits).
-- Review of the step 4 follow-up fixes (amendment 7.2): owner's local run, then the reviewer.
+- Owner applies fix revision 3, runs the tests (352) and pushes the step 4 fixes (approved 2026-12-19).
 - Owner's authorisation of seller build step 2 (store context guard, permissions, application and admin seller review routes, `auditTx`, ledger privilege startup check).
 - G1 (payment confirmation racing checkout) before any payment feature.
 - When the email provider is chosen: its own adapter must pass the same G3 tests (abort closes the connection, same idempotency key on retry).
@@ -327,7 +328,7 @@ Connecting the storefront to the built APIs is phase 5.
 
 ## 13. Testing status
 
-352 backend tests in 21 files (2026-12-19, step 4 follow-up fixes revision 3 awaiting review; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
+352 backend tests in 21 files (2026-12-19, step 4 follow-up fixes approved; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
 Step 4 adds 79 in 5 files: `outbox.test.ts` 44 (worker, G3 and G4, monitoring, scripts, owner alert, end to end),
 `outbox-adapters.test.ts` 8 (G3), `outbox-bounded.test.ts` 5, `shutdown.test.ts` 6, `reset.test.ts` 16 (test reset
 and background writes). 189 + 79 = 268. The suite migrates and empties only the separate test database (`TEST_DATABASE_URL`, `kova_test`),
@@ -346,4 +347,4 @@ Not started. Hosting target not chosen. Checklist so far: external uptime monito
 
 ## Next exact task
 
-**Owner runs the step 4 follow-up fixes locally, then the reviewer checks them (amendment 7.2); then the owner authorises seller build step 2.** Steps 2 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.
+**Owner pushes the approved step 4 fixes; then authorises seller build step 2.** Steps 2 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.

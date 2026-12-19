@@ -155,11 +155,12 @@ Orders created in Phase 2 stay **awaiting payment** until the payments phase con
 
 ---
 
-## Proposed amendment 7.2 (2026-12-18): step 4 follow-up fixes, awaiting review
+## Amendment 7.2 (2026-12-18): step 4 follow-up fixes, APPROVED 2026-12-19
 
-**Status: PROPOSED.** Raised by a Claude Code review of the approved step 4 code (commit `6cfcbcc`). The owner asked
-for the four findings to be fixed as a separate reviewed patch. Until this is approved, the text above and below
-stands; where they differ, this amendment describes what the fix patch does.
+**Status: APPROVED** by the reviewer on 2026-12-19 (three fix commits, after two review rounds). Raised by a Claude
+Code review of the approved step 4 code (commit `6cfcbcc`); the owner asked for the four findings to be fixed as a
+separate reviewed patch. Where the revision 7 text above and below differs, this amendment describes the current
+behaviour.
 
 **B1. Second lease check, right before the provider call (section 2a "Concurrency model" and "Paused worker").**
 The worker checked the lease (at least send timeout + 10 s left) only before rendering. Rendering can itself take up
@@ -203,7 +204,7 @@ read is not caught; nothing can make an external send atomic with a database rea
 shows them with the reason; `outbox:retry` never resets them (only `FAILED`); `/health/ops` does not count them as
 problems. The seller design's invitation email does not need `SKIPPED` and still uses its no-link notice.
 
-*Implemented by (fix patch, awaiting review):* `drizzle/0007_outbox_skipped.sql`, `src/modules/outbox/worker.ts`
+*Implemented by (approved fix patch):* `drizzle/0007_outbox_skipped.sql`, `src/modules/outbox/worker.ts`
 (`leaseCheck`, `recordFailure`, `recordSkipped`, hook `beforeProviderCall`), `src/modules/outbox/messages.ts`
 (`renderEvent`, `stillWanted`, `readOrder`), `src/modules/outbox/ops.ts` (`listEvents`),
 `src/modules/orders/expiry.service.ts` (`sweepExpiredOrders`, `startExpiryJob`, `stopExpiryJob`), `src/shared/shutdown.ts`

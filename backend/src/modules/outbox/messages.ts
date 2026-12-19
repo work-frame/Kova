@@ -109,10 +109,9 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
  */
 export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<SkipMail | null> {
   if (event.type !== 'order.created') return null;
-  const orderId = String((event.payload as { orderId?: unknown }).orderId ?? '');
-  if (!orderId) throw new Error(`event ${event.id} has no orderId`);
-  const o = await readOrder(orderId, timeoutMs, signal, opts);
-  if (!o) throw new Error(`order ${orderId} not found`);
+  // The same order renderEvent read: aggregate_id is the canonical order id for order events (not the payload)
+  const o = await readOrder(event.aggregateId, timeoutMs, signal, opts);
+  if (!o) throw new Error(`order ${event.aggregateId} not found`);
   return o.awaitingPayment ? null : { skip: 'order no longer awaiting payment' };
 }
 

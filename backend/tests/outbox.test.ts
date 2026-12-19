@@ -917,6 +917,21 @@ describe('order.created is never sent after the order stopped awaiting payment',
     expect(await row(e.id)).toMatchObject({ status: 'SKIPPED', sentAt: null, skippedReason: 'order no longer awaiting payment' });
   });
 
+  it('the final check reads the same order as rendering (aggregate_id), even if the payload names another order', async () => {
+    const { srv, adapter } = await smtpServer();
+    const [e, other] = await events(2);
+    // the payload points at another order that is still awaiting payment; this event's own order gets cancelled
+    // after rendering. Checking the payload's order would wrongly let the email go out.
+    await db.update(s.outboxEvents).set({ payload: { orderId: other.aggregateId } }).where(eq(s.outboxEvents.id, e.id));
+    await db.update(s.outboxEvents).set({ nextAttemptAt: new Date(Date.now() + 3_600_000) }).where(eq(s.outboxEvents.id, other.id));
+    const w = worker(adapter, {
+      beforeSend: async () => { await db.update(s.orders).set({ status: 'CANCELLED' }).where(eq(s.orders.id, e.aggregateId)); },
+    });
+    expect(await w.runOnce()).toMatchObject({ claimed: 1, notSent: 1, sent: 0 });
+    expect(srv.messages).toHaveLength(0);
+    expect(await row(e.id)).toMatchObject({ status: 'SKIPPED', skippedReason: 'order no longer awaiting payment' });
+  });
+
   it('the database refuses an inconsistent SKIPPED row: no reason, no time, or a sent_at', async () => {
     const [e] = await events(1);
     const set = (v: Partial<typeof s.outboxEvents.$inferInsert>) => db.update(s.outboxEvents).set(v).where(eq(s.outboxEvents.id, e.id));

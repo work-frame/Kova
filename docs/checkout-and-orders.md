@@ -197,7 +197,8 @@ event is recorded with a new terminal status **`SKIPPED`** (migration `0007_outb
 means the provider accepted the email (revised at review: the first version recorded `SENT` with a note, which the
 reviewer rejected). A CHECK keeps `SKIPPED` consistent (time and reason set exactly when `SKIPPED`, never `sent_at`).
 The check runs twice: when the email is built, and again immediately before the last lease check and the provider
-call (`stillWanted`), because the order can be cancelled or expire while the email is built. A change after that last
+call (`stillWanted`, which reads the same order as rendering: the event's `aggregate_id`), because the order can be
+cancelled or expire while the email is built. A change after that last
 read is not caught; nothing can make an external send atomic with a database read. `outbox:list --status SKIPPED`
 shows them with the reason; `outbox:retry` never resets them (only `FAILED`); `/health/ops` does not count them as
 problems. The seller design's invitation email does not need `SKIPPED` and still uses its no-link notice.
@@ -206,7 +207,7 @@ problems. The seller design's invitation email does not need `SKIPPED` and still
 (`leaseCheck`, `recordFailure`, `recordSkipped`, hook `beforeProviderCall`), `src/modules/outbox/messages.ts`
 (`renderEvent`, `stillWanted`, `readOrder`), `src/modules/outbox/ops.ts` (`listEvents`),
 `src/modules/orders/expiry.service.ts` (`sweepExpiredOrders`, `startExpiryJob`, `stopExpiryJob`), `src/shared/shutdown.ts`
-(`closeAfterBackgroundWrites`), `src/server.ts`. Tests: `tests/outbox.test.ts` (11 new, 2 changed),
+(`closeAfterBackgroundWrites`), `src/server.ts`. Tests: `tests/outbox.test.ts` (12 new, 2 changed),
 `tests/shutdown-background.test.ts` (6).
 
 ## 1. Checkout at a glance

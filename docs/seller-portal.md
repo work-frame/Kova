@@ -1,7 +1,8 @@
 # Seller portal API: design
 
-**Status: APPROVED, revision 13 (owner, 2026-12-18).** The owner approved this design and accepted every recommendation for D1 to D13, with D4 Option A (decisions recorded in section 13). The reviewer found it ready for approval (9.5/10). Design approval does **not** authorise implementation: each of the 7 build steps needs its own explicit approval, starting with step 1. Nothing in this document is built yet. No code, migration
-or schema change exists for it. Implementation starts only after the owner approves this design, and the reviewer
+**Status: APPROVED, revision 13 (owner, 2026-12-18).** The owner approved this design and accepted every recommendation for D1 to D13, with D4 Option A (decisions recorded in section 13). The reviewer found it ready for approval (9.5/10). Design approval does **not** authorise implementation: each of the 7 build steps needs its own explicit approval, starting with step 1. **Build progress:** step 1 approved 2026-12-18; step 2 built 2026-12-21, awaiting review (details in
+`PROJECT.md`). The rest of this paragraph is the status as it stood before the design was approved: nothing built yet, no
+code, migration or schema change. Implementation starts only after the owner approves this design, and the reviewer
 asked for the ownership and authorization model (sections 5 and 6) to be reviewed first. The decisions in section 13
 are open. Each has a recommendation; the reviewer's recommendations of 2026-12-17 agree with D1 to D12 (for D6 the
 reviewer names Cloudflare R2). Recommendations are not decisions: only the owner decides. Where revision 7 writes

@@ -247,17 +247,20 @@ describe('where the test-reset role name may appear', () => {
   }
   const NAME = 'kova_test_reset';
 
-  it('is created and granted only by the test setup; migrations only check it; roles.sql, src and deployment files never mention it', () => {
+  it('is created and granted only by the test setup; migrations and the startup check only check it; roles.sql, other src and deployment files never mention it', () => {
     const files = [...walk(backend), join(repo, 'docker-compose.yml')];
     const mentions = files.filter((f) => readFileSync(f, 'utf8').includes(NAME)).map((f) => relative(repo, f)).sort();
     expect(mentions).toEqual([
       'backend/drizzle/0006_seller_portal.sql', // the TRUNCATE backstop checks membership; it never creates or grants
+      'backend/src/shared/ledgerPrivileges.ts', // seller step 2: staging and production startup refuse if it exists (4.1)
       'backend/tests/db-identity.ts', // the only place that creates and grants it
       'backend/tests/seller-schema.test.ts', // tests the backstop with a temporary role, rolled back
       'backend/tests/test-db-safety.test.ts', // this test
     ]);
     const migration = readFileSync(join(backend, 'drizzle/0006_seller_portal.sql'), 'utf8');
     expect(migration).not.toMatch(/CREATE\s+ROLE|GRANT\s+kova_test_reset/i);
+    const startupCheck = readFileSync(join(backend, 'src/shared/ledgerPrivileges.ts'), 'utf8');
+    expect(startupCheck).not.toMatch(/CREATE\s+ROLE|GRANT\s|DROP\s+ROLE/i);
     for (const f of walk(join(backend, 'drizzle'))) {
       if (!f.endsWith('0006_seller_portal.sql')) expect(readFileSync(f, 'utf8')).not.toContain(NAME);
     }

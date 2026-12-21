@@ -34,9 +34,14 @@ export const requireAuth: RequestHandler = async (req: Request, res: Response, n
   }
 };
 
-export const requireRole = (role: Role): RequestHandler => (_req, res, next) => {
-  if (authOf(res)?.role !== role) return next(AppError.forbidden());
-  next();
+/** Role from the database (requireAuth). Named, and tagged with its role, so the route-table tests can find it. */
+export const requireRole = (role: Role): RequestHandler & { role: Role } => {
+  const guard: RequestHandler = (_req, res, next) => {
+    if (authOf(res)?.role !== role) return next(AppError.forbidden());
+    next();
+  };
+  Object.defineProperty(guard, 'name', { value: 'requireRole' });
+  return Object.assign(guard, { role });
 };
 
 /** For sensitive features only (e.g. opening a seller store). Ordering does not require it. */

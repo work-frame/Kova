@@ -44,7 +44,7 @@ function sendCancel(client: pg.PoolClient, connectionString: string) {
 }
 
 /**
- * Read the order for an email: one short read-only transaction with statement_timeout on its own pool connection,
+ * Read one row for an email (an order, or a store and its owner): one short read-only transaction with statement_timeout on its own pool connection,
  * committed before the send. Every way out is bounded:
  * - abort (shutdown or the worker's time limit): the running query is cancelled in PostgreSQL; if it has not ended
  *   within cleanupMs (cancel failed, connection unresponsive), the connection is destroyed, which also ends the wait;
@@ -52,7 +52,7 @@ function sendCancel(client: pg.PoolClient, connectionString: string) {
  * A connection goes back to the pool only after a clean COMMIT or ROLLBACK; a destroyed one is removed from the pool.
  * If PostgreSQL itself is still waiting (for example on a lock), statement_timeout ends that server-side work.
  */
-async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSignal, opts: RenderOptions = {}): Promise<OrderForMail | undefined> {
+async function boundedRead<T extends pg.QueryResultRow>(text: string, values: unknown[], timeoutMs: number, signal?: AbortSignal, opts: RenderOptions = {}): Promise<T | undefined> {
   const cleanupMs = opts.cleanupMs ?? 1_000;
   if (signal?.aborted) throw new Error('render aborted');
   const client = await pool.connect();
@@ -71,10 +71,7 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
     if (signal?.aborted) throw new Error('render aborted'); // aborted while waiting for a connection
     await client.query('BEGIN READ ONLY');
     await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
-    const { rows } = await client.query<OrderForMail>(
-      `SELECT order_number AS "orderNumber", ship_email AS email, ship_first_name AS "firstName", total_kobo AS total,
-              (status = 'PENDING_PAYMENT' AND reserved_until > clock_timestamp()) AS "awaitingPayment"
-       FROM orders WHERE id = $1`, [orderId]);
+    const { rows } = await client.query<T>(text, values);
     await client.query('COMMIT');
     return rows[0];
   } catch (err) {
@@ -107,6 +104,81 @@ async function readOrder(orderId: string, timeoutMs: number, signal?: AbortSigna
  * Final eligibility check, run by the worker immediately before its last lease check and the provider call. Returns a
  * skip if the email no longer applies; null if it should go out. Only order.created depends on the order's state.
  */
+function readOrder(orderId: string, timeoutMs: number, signal?: AbortSignal, opts: RenderOptions = {}) {
+  return boundedRead<OrderForMail>(
+    `SELECT order_number AS "orderNumber", ship_email AS email, ship_first_name AS "firstName", total_kobo AS total,
+            (status = 'PENDING_PAYMENT' AND reserved_until > clock_timestamp()) AS "awaitingPayment"
+     FROM orders WHERE id = $1`, [orderId], timeoutMs, signal, opts);
+}
+
+type SellerForMail = { storeName: string; email: string; firstName: string };
+
+/** Seller lifecycle emails go to the store owner's account email, read when the email is built (9.2) */
+function readSeller(sellerId: string, timeoutMs: number, signal?: AbortSignal, opts: RenderOptions = {}) {
+  return boundedRead<SellerForMail>(
+    `SELECT s.store_name AS "storeName", u.email, u.first_name AS "firstName"
+     FROM sellers s JOIN users u ON u.id = s.user_id WHERE s.id = $1`, [sellerId], timeoutMs, signal, opts);
+}
+
+const SELLER_EVENT_TYPES = new Set([
+  'seller.application_received', 'seller.approved', 'seller.rejected', 'seller.suspended', 'seller.reinstated', 'seller.reopened',
+]);
+
+/** Seller lifecycle emails (seller portal 9.2). The reason, where there is one, is the admin's text from the payload. */
+async function renderSellerEvent(event: OutboxRow, timeoutMs: number, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail> {
+  const st = await readSeller(event.aggregateId, timeoutMs, signal, opts);
+  if (!st) throw new Error(`store ${event.aggregateId} not found`);
+  const p = (event.payload ?? {}) as { reason?: string; resubmission?: number; resubmissionsLeft?: number };
+  const link = `${env.WEB_APP_URL}/seller`;
+  const hi = `Hi ${st.firstName},\n\n`;
+  const end = `\n\nKOVA`;
+  switch (event.type) {
+    case 'seller.application_received':
+      return {
+        to: st.email,
+        subject: `KOVA: we received your application for ${st.storeName}`,
+        text: `${hi}${p.resubmission ? 'We received your resubmitted application' : 'Thank you for applying to sell on KOVA. We received your application'} for ${st.storeName}.\nA member of our team will review it and email you the result.\n\nSee its status: ${link}${end}`,
+      };
+    case 'seller.approved':
+      return {
+        to: st.email,
+        subject: `KOVA: ${st.storeName} is approved`,
+        text: `${hi}Good news: ${st.storeName} is approved. You can now add products and send them for review.\n\nOpen your store: ${link}${end}`,
+      };
+    case 'seller.rejected': {
+      const left = p.resubmissionsLeft ?? 0;
+      const next = left > 0
+        ? `You can update your application and resubmit it (${left} ${left === 1 ? 'resubmission' : 'resubmissions'} left).`
+        : 'You have used all resubmissions. Contact KOVA support if you think this should be looked at again.';
+      return {
+        to: st.email,
+        subject: `KOVA: your application for ${st.storeName} was not approved`,
+        text: `${hi}We could not approve your application for ${st.storeName}.\n\nReason: ${p.reason ?? 'not given'}\n\n${next}\n\nSee your application: ${link}${end}`,
+      };
+    }
+    case 'seller.suspended':
+      return {
+        to: st.email,
+        subject: `KOVA: ${st.storeName} is suspended`,
+        text: `${hi}${st.storeName} has been suspended. Its products are hidden from the catalogue and you cannot make changes. You can still ship orders that were already paid.\n\nReason: ${p.reason ?? 'not given'}\n\nContact KOVA support if you have questions.${end}`,
+      };
+    case 'seller.reinstated':
+      return {
+        to: st.email,
+        subject: `KOVA: ${st.storeName} is active again`,
+        text: `${hi}${st.storeName} is active again. Products that were live before the suspension are visible again.\n\nOpen your store: ${link}${end}`,
+      };
+    case 'seller.reopened':
+      return {
+        to: st.email,
+        subject: `KOVA: you can resubmit your application for ${st.storeName}`,
+        text: `${hi}We reopened your application for ${st.storeName}. You can update it and resubmit it up to 3 more times.\n\nNote from KOVA: ${p.reason ?? ''}\n\nSee your application: ${link}${end}`,
+      };
+    default:
+      throw new Error(`unknown seller event type: ${event.type}`);
+  }
+}
+
 export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<SkipMail | null> {
   if (event.type !== 'order.created') return null;
   // The same order renderEvent read: aggregate_id is the canonical order id for order events (not the payload)
@@ -116,6 +188,7 @@ export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?:
 }
 
 export async function renderEvent(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail | SkipMail> {
+  if (SELLER_EVENT_TYPES.has(event.type)) return renderSellerEvent(event, timeoutMs, signal, opts);
   const o = await readOrder(event.aggregateId, timeoutMs, signal, opts);
   if (!o) throw new Error(`order ${event.aggregateId} not found`);
   const link = `${env.WEB_APP_URL}/account/orders/${o.orderNumber}`;

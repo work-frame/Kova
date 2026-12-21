@@ -7,8 +7,18 @@ import { startExpiryJob, stopExpiryJob } from './modules/orders/expiry.service.j
 import { startOutbox, stopOutbox } from './modules/outbox/index.js';
 import { closeAfterBackgroundWrites, createShutdown, trackRequests } from './shared/shutdown.js';
 import { backgroundWork } from './shared/background.js';
+import { assertLedgerPrivileges } from './shared/ledgerPrivileges.js';
 
+// Refuses a misconfigured admin or seller application policy (seller portal 6.1a, 6.6a)
 const app = createApp();
+// Staging and production: refuses a database role that could change the stock ledger (seller portal 4.1)
+try {
+  await assertLedgerPrivileges(env.DEPLOY_ENV, (text, values) => pool.query(text, values).then((r) => r.rows));
+} catch (err) {
+  logger.fatal({ err }, (err as Error).message);
+  await Promise.allSettled([pool.end(), redis.quit()]);
+  process.exit(1);
+}
 const server = app.listen(env.PORT, () => {
   logger.info(`KOVA API on http://localhost:${env.PORT}/api/v1  (docs: /api/docs)`);
 });

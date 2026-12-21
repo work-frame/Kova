@@ -20,3 +20,9 @@ process.env.MONITOR_TOKEN = 'test-monitor-token-0123456789abcdef';
 process.env.OWNER_ALERT_EMAIL = 'owner@test.ng';
 process.env.OPS_OUTBOX_STALE_MINUTES = '15';
 process.env.OPS_EXPIRY_GRACE_MINUTES = '10';
+// Seller portal step 2: admin API off, no bypass, applications closed, unless a test builds its own app (createApp options)
+process.env.DEPLOY_ENV = 'test';
+process.env.ADMIN_API_ENABLED = 'false';
+process.env.ADMIN_MFA_DEV_BYPASS = 'false';
+process.env.SELLER_APPLICATIONS_ENABLED = 'false';
+process.env.SELLER_REG_NUMBER_REQUIRED = 'false';

@@ -10,6 +10,20 @@ if (existsSync('.env')) process.loadEnvFile('.env');
  */
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /**
+   * Where this server runs (seller portal 6.6a). Must equal NODE_ENV for development and test; must be staging or
+   * production when NODE_ENV=production (a staging server runs with NODE_ENV=production). Defaults to NODE_ENV for
+   * development and test only; with NODE_ENV=production it must be set.
+   */
+  DEPLOY_ENV: z.enum(['development', 'test', 'staging', 'production']).optional(),
+  /** Mounts /api/v1/admin (seller portal 6.6a). Startup refuses true in staging and production until admin MFA exists. */
+  ADMIN_API_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Lets admins past the MFA check without MFA. development and test only; startup refuses it anywhere else. */
+  ADMIN_MFA_DEV_BYPASS: z.enum(['true', 'false']).default('false'),
+  /** Opens seller applications (6.1a). Startup refuses true while no complete review path exists. */
+  SELLER_APPLICATIONS_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** D5: whether a registered business must give its CAC number for approval checklist item 2 (3.3) */
+  SELLER_REG_NUMBER_REQUIRED: z.enum(['true', 'false']).default('false'),
   PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().url(),
@@ -67,14 +81,32 @@ const EnvSchema = z.object({
   OWNER_ALERT_EMAIL: z.string().email().optional(),
 });
 
-export type Env = z.infer<typeof EnvSchema>;
+export type Env = Omit<z.infer<typeof EnvSchema>, 'DEPLOY_ENV'> & { DEPLOY_ENV: 'development' | 'test' | 'staging' | 'production' };
 
-function loadEnv(): Env {
-  const parsed = EnvSchema.safeParse(process.env);
+/**
+ * DEPLOY_ENV rule (seller portal 6.6a). Returns the resolved value, or throws. Exported for the startup tests.
+ */
+export function resolveDeployEnv(nodeEnv: Env['NODE_ENV'], deployEnv: Env['DEPLOY_ENV'] | undefined): Env['DEPLOY_ENV'] {
+  if (nodeEnv === 'production') {
+    if (deployEnv !== 'staging' && deployEnv !== 'production') {
+      throw new Error('With NODE_ENV=production, DEPLOY_ENV must be set to staging or production.');
+    }
+    return deployEnv;
+  }
+  if (deployEnv !== undefined && deployEnv !== nodeEnv) {
+    throw new Error(`DEPLOY_ENV must equal NODE_ENV (${nodeEnv}) outside production; got ${deployEnv}.`);
+  }
+  return nodeEnv;
+}
+
+/** Parse and check a set of environment variables. Pure: tests call it with their own values. */
+export function parseEnv(source: NodeJS.ProcessEnv): Env {
+  const parsed = EnvSchema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
+  const deployEnv = resolveDeployEnv(parsed.data.NODE_ENV, parsed.data.DEPLOY_ENV);
   if (parsed.data.NODE_ENV === 'production') {
     if (parsed.data.JWT_ACCESS_SECRET.startsWith('change-me') || parsed.data.JWT_REFRESH_SECRET.startsWith('change-me')) {
       throw new Error('Refusing to start in production with placeholder JWT secrets.');
@@ -90,10 +122,10 @@ function loadEnv(): Env {
   if (parsed.data.EMAIL_TRANSPORT === 'http' && (!parsed.data.EMAIL_API_URL || !parsed.data.EMAIL_API_KEY)) {
     throw new Error('EMAIL_TRANSPORT=http needs EMAIL_API_URL and EMAIL_API_KEY.');
   }
-  return parsed.data;
+  return { ...parsed.data, DEPLOY_ENV: deployEnv };
 }
 
-export const env = loadEnv();
+export const env = parseEnv(process.env);
 export const isProd = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
 export const corsOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);

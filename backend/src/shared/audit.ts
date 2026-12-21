@@ -1,4 +1,4 @@
-import { db } from '../db/client.js';
+import { db, type Tx } from '../db/client.js';
 import { auditEvents } from '../db/schema.js';
 import { logger } from './logger.js';
 import { trackBackground } from './background.js';
@@ -8,7 +8,32 @@ export type AuditType =
   | 'refresh_reuse_detected' | 'logout' | 'logout_all' | 'session_revoked' | 'session_limit_evicted'
   | 'password_changed' | 'password_reset_requested' | 'password_reset' | 'email_verified'
   | 'profile_updated'
-  | 'outbox_failed' | 'outbox_retry';
+  | 'outbox_failed' | 'outbox_retry'
+  // seller portal 9.1 (step 2: store lifecycle)
+  | 'seller_applied' | 'seller_application_updated' | 'seller_resubmitted' | 'seller_approved' | 'seller_rejected'
+  | 'seller_suspended' | 'seller_reinstated' | 'seller_closed' | 'seller_reopened';
+
+/** Who did it and from where, for audit rows written by request handlers */
+export type AuditActor = { userId: string | null; ip?: string; userAgent?: string };
+
+/**
+ * Write an audit row inside the caller's transaction (seller portal 9.1). Unlike audit(), it throws on failure, so the
+ * change and its record commit together or not at all.
+ */
+export async function auditTx(
+  tx: Tx,
+  type: AuditType,
+  ctx: AuditActor & { sellerId?: string | null; meta?: Record<string, unknown> },
+): Promise<void> {
+  await tx.insert(auditEvents).values({
+    type,
+    userId: ctx.userId,
+    sellerId: ctx.sellerId ?? null,
+    ip: ctx.ip,
+    userAgent: ctx.userAgent?.slice(0, 300),
+    meta: ctx.meta ?? {},
+  });
+}
 
 /** Record a security event. Never throws: auditing must not break the request. */
 /**

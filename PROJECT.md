@@ -3,8 +3,8 @@
 **KOVA: Precision Objects for Daily Motion**
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
-Last updated: 2026-12-17
-Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 (migration `0006_seller_portal`, separate test cluster) APPROVED and closed 2026-12-18; step 2 not yet authorised. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
+Last updated: 2026-12-21
+Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 (migration `0006_seller_portal`, separate test cluster) APPROVED and closed 2026-12-18; step 4 fixes (amendment 7.2) approved and pushed (`9ab8ab6`); build step 2 (store guard, applications, admin seller review, ledger privilege startup check) authorised 2026-12-21, implemented, awaiting review. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -30,7 +30,7 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Frontend | React 19 + TypeScript 5.7 + Vite 6 + Tailwind v4 + React Router 7 + Lenis (Antigravity) | Exists, audited |
 | Runtime | Node.js 22 + TypeScript 5.9 | In use |
 | HTTP | Express 5 + helmet, cors, pino logging | In use |
-| Database | PostgreSQL 16 (29 tables, migrations 0000 to 0005 in backend/drizzle) | In use |
+| Database | PostgreSQL 16 (migrations 0000 to 0007 in backend/drizzle) | In use |
 | ORM | Drizzle ORM 0.45 + drizzle-kit 0.31 (Prisma dropped, see ADR 0001) | In use |
 | Validation | Zod 4 (env + requests) | In use |
 | Auth | 15-min JWT + rotating hashed refresh token in HttpOnly SameSite=Strict cookie; sessions table | In use (ADR 0003) |
@@ -38,7 +38,7 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Cache / rate limit | Redis: express-rate-limit + rate-limit-redis, login guard, refresh grace | In use |
 | Local dev | docker-compose.yml: Postgres 16, Redis 7, Mailpit | In use |
 | API docs | OpenAPI 3.1 at /api/docs | In use |
-| Tests | Vitest 3 + Supertest against kova_test database; smtp-server (dev only) for real SMTP tests | In use (268 passing in the workspace) |
+| Tests | Vitest 3 + Supertest against kova_test database; smtp-server (dev only) for real SMTP tests | In use (465 passing in the workspace, seller step 2 awaiting review) |
 | Payments | Provider abstraction; Paystack or Flutterwave | Needs approval |
 
 ## 3. Existing frontend architecture
@@ -66,7 +66,7 @@ backend/src/
   modules/     health, auth, account, catalogue, bag (bag + wishlist): done
                orders (checkout + orders, Phase 2 steps 1 to 3, applied)
                outbox (order emails, Phase 2 step 4, approved and pushed)
-               seller, admin review (stage 1, design proposed); payments: later
+               seller, admin (seller portal: step 1 approved, step 2 built, awaiting review); payments: later
   shared/      logger, errors, money (kobo), http (Zod validate), redis, crypto, mailer, audit, rateLimit
   docs/        openapi.ts
 ```
@@ -88,7 +88,7 @@ Done: see `docs/database-design.md` (ER diagram + reason for every table). 27 ta
 | Wishlist | get, add, remove | Built |
 | Checkout + orders | checkout, list, detail, cancel, reorder; 30-minute stock holds; hold-expiry job | Built (step 3, applied) |
 | Order emails (outbox) | worker inside the API, `/health/ops`, `outbox:list`, `outbox:retry` | Built (step 4, approved 2026-12-17); SMTP for development, production provider not chosen |
-| Seller portal | application, store, members, products, variants, inventory ledger, own store orders, admin review routes | Design proposed (`docs/seller-portal.md` index + 7 parts in `docs/seller-portal/`, revision 13, APPROVED 2026-12-18); step 1 (migration 0006, test cluster) approved 2026-12-18 |
+| Seller portal | application, store, members, products, variants, inventory ledger, own store orders, admin review routes | Design proposed (`docs/seller-portal.md` index + 7 parts in `docs/seller-portal/`, revision 13, APPROVED 2026-12-18); step 1 (migration 0006, test cluster) approved 2026-12-18; step 2 (store guard, application routes, admin seller review, startup checks) built 2026-12-21, awaiting review |
 | Admin | stores, products, orders, customers, coupons, delivery rates, outbox, stats | Planned |
 | Payments | initialize, verify, webhook, refunds | Last phase |
 
@@ -115,7 +115,7 @@ Connecting the storefront to the built APIs is phase 5.
 1. Repository audit, **done**
 2. Architecture and database design, **done, approved**
 3. Backend foundation, **done**
-4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist (Phase 1) done and accepted**; **checkout + orders (Phase 2): design revision 7 approved; steps 1 to 3 implemented, reviewed and applied (`6be1376`); step 4 (outbox worker) implemented, reviewed and approved (revision 11); amendment 7.1 proposed; G1 with payments**; **seller portal API: design revision 13 approved (2026-12-18); build step 1 approved (2026-12-18); step 2 awaiting authorisation**
+4. Core backend modules: **auth + sessions + accounts done**; **catalogue done**; **bag + wishlist (Phase 1) done and accepted**; **checkout + orders (Phase 2): design revision 7 approved; steps 1 to 3 implemented, reviewed and applied (`6be1376`); step 4 (outbox worker) implemented, reviewed and approved (revision 11); amendment 7.1 proposed; G1 with payments**; **seller portal API: design revision 13 approved (2026-12-18); build step 1 approved (2026-12-18); step 2 built (2026-12-21), awaiting review**
 5. Frontend integration
 6. Admin
 7. Payments (decided 2026-12-10: payment provider integration is the last step)
@@ -262,13 +262,14 @@ Connecting the storefront to the built APIs is phase 5.
 - 2026-12-19: **Reviewer on revision 2:** B1, B2, B3 and the `SKIPPED` status approved; one correction: `stillWanted` read the order from `payload.orderId` while `renderEvent` uses `aggregate_id`.
 - 2026-12-19: **Step 4 fixes, revision 3** (third commit, awaiting review). `stillWanted` reads `event.aggregateId`, the same order as rendering. New test: payload names a different order still awaiting payment while the event's own order is cancelled after rendering; nothing is sent (fails against revision 2, passes now). Full suite 352/352 twice.
 - 2026-12-19: **Reviewer APPROVED the step 4 fixes (all three commits, amendment 7.2).** Push allowed. Seller step 2 still needs the owner's approval.
+- 2026-12-21: **Owner pushed the step 4 fixes (`9ab8ab6`) and authorised seller build step 2** with conditions: follow revision 13, admin routes off by default in staging and production with no bypass through settings, audit rows in the same transaction as their change, authorization on the server, no regressions, nothing from step 3, patches plus a full review pack, no push before review and the owner's say-so.
+- 2026-12-21: **Seller build step 2 implemented** (awaiting review). Store guard `loadStoreContext` (D8 refusal before any lookup; store from the session only) and `requireStorePermission` (5.3 table in `seller/permissions.ts`, then the 3.2 status rule); `lockStoreForWrite` re-checks membership, role and status under `FOR SHARE` (or `FOR UPDATE` for status changes) inside each write; `findStoreProduct` scoped lookup (another store's row is a 404 like a missing one). Application routes: `POST/GET/PATCH /seller/application`, `POST /seller/application/resubmit` (max 3, store row `FOR UPDATE`), `GET /seller/store`; SKU prefix choice with the full-transaction retry (7.4); reserved names; CAC form. Admin routes behind `ADMIN_API_ENABLED` (not mounted otherwise), `requireRole('ADMIN')` then `requireAdminMfa`: list, detail, approve (six-item checklist, items 2, 3 and 6 checked by the route, `SELLER_REG_NUMBER_REQUIRED`), reject, suspend, reinstate, close (D3 open-order check), reopen. `adminMfaPolicy`, `sellerLifecycleOperational`, `applicationsOpen` and the startup refusal share one module (`config/sellerPolicy.ts`); `DEPLOY_ENV` added; `createApp` takes test-only settings and capabilities. `auditTx` writes audit rows in the caller's transaction; six seller emails with templates (`outbox/messages.ts`, same bounded read as order emails). Ledger privilege startup check for staging and production (`shared/ledgerPrivileges.ts`, wired in `server.ts`). `.obsidian/` was already ignored in the root `.gitignore` (since `1cff4d6`), so no new entry was needed. 113 new tests; 465/465.
 
 ## 10. Pending tasks
 
 - Approval of design amendment 7.1 (`docs/checkout-and-orders.md`). On approval of A1: change the worker back-off to 1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 5 h with its tests, README and this file together.
-- Owner pushes seller step 1 (`8315cf2`, `d8bc778` and the docs commits).
-- Owner applies fix revision 3, runs the tests (352) and pushes the step 4 fixes (approved 2026-12-19).
-- Owner's authorisation of seller build step 2 (store context guard, permissions, application and admin seller review routes, `auditTx`, ledger privilege startup check).
+- Review of seller build step 2; push only after approval and the owner's say-so.
+- Owner's authorisation of seller build step 3 (products, variants, product review; applications can open in development and test after it).
 - G1 (payment confirmation racing checkout) before any payment feature.
 - When the email provider is chosen: its own adapter must pass the same G3 tests (abort closes the connection, same idempotency key on retry).
 - Real product photos (see known gaps).
@@ -328,7 +329,7 @@ Connecting the storefront to the built APIs is phase 5.
 
 ## 13. Testing status
 
-352 backend tests in 21 files (2026-12-19, step 4 follow-up fixes approved; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
+465 backend tests in 26 files (2026-12-21, seller step 2 awaiting review). Seller step 2 adds 113 in 5 files: `seller-policy.test.ts` 27, `seller-application.test.ts` 24, `seller-access.test.ts` 21, `admin-sellers.test.ts` 27, `ledger-privileges.test.ts` 14 (helpers in `seller-helpers.ts`); one approved test changed: the `kova_test_reset` name check in `test-db-safety.test.ts` now also allows `src/shared/ledgerPrivileges.ts`, which only checks for the role. Before step 2: 352 in 21 files (2026-12-19, step 4 follow-up fixes approved; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
 Step 4 adds 79 in 5 files: `outbox.test.ts` 44 (worker, G3 and G4, monitoring, scripts, owner alert, end to end),
 `outbox-adapters.test.ts` 8 (G3), `outbox-bounded.test.ts` 5, `shutdown.test.ts` 6, `reset.test.ts` 16 (test reset
 and background writes). 189 + 79 = 268. The suite migrates and empties only the separate test database (`TEST_DATABASE_URL`, `kova_test`),
@@ -347,4 +348,4 @@ Not started. Hosting target not chosen. Checklist so far: external uptime monito
 
 ## Next exact task
 
-**Owner pushes the approved step 4 fixes; then authorises seller build step 2.** Steps 2 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.
+**Review of seller build step 2** (patches and review pack sent 2026-12-21). Not pushed until the review passes and the owner says so. Step 3 needs its own authorisation; steps 3 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.

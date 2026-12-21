@@ -21,6 +21,10 @@ const defaults = {
   COUPON_APPLY: { max: 10, windowSeconds: 600, key: 'user' },
   CHECKOUT: { max: 10, windowSeconds: 10 * 60, key: 'user' },
   PAYMENT_INIT: { max: 10, windowSeconds: 10 * 60, key: 'user' },
+  /** Seller application create and resubmit (seller portal 6.7) */
+  SELLER_APPLY: { max: 3, windowSeconds: 24 * 60 * 60, key: 'user' },
+  /** Every seller GET (6.7) */
+  SELLER_READ: { max: 300, windowSeconds: 60, key: 'user' },
   SELLER_WRITE: { max: 60, windowSeconds: 60, key: 'user' },
   ADMIN_WRITE: { max: 60, windowSeconds: 60, key: 'user' },
 } satisfies Record<string, LimitPolicy>;

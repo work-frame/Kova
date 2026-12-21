@@ -16,9 +16,9 @@ const userIdOf = (res: Response): string | null => (res.locals.auth?.userId as s
  * "user" policies key by account when signed in (so shared Wi-Fi/NAT users don't block each other)
  * and fall back to IP. Responds 429 with Retry-After and the standard RateLimit headers.
  */
-export function limit(name: LimitName, opts: { keyExtra?: (req: Request) => string | undefined } = {}): RequestHandler {
+export function limit(name: LimitName, opts: { keyExtra?: (req: Request) => string | undefined } = {}): RequestHandler & { limitName: LimitName } {
   const policy = RATE_LIMITS[name];
-  return rateLimit({
+  const limiter = rateLimit({
     windowMs: policy.windowSeconds * 1000,
     limit: policy.max,
     standardHeaders: 'draft-7',
@@ -45,6 +45,8 @@ export function limit(name: LimitName, opts: { keyExtra?: (req: Request) => stri
       });
     },
   });
+  // Tagged with its policy name so the route-table tests can check which limit a route uses
+  return Object.assign(limiter, { limitName: name });
 }
 
 export function humanize(seconds: number) {

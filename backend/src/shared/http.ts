@@ -15,12 +15,20 @@ export function fieldErrorsFrom(error: z.ZodError): Record<string, string> {
 /** A NUL character, or half of a surrogate pair: PostgreSQL refuses the first in text and both in JSON columns */
 const cannotBeStored = (s: string) => s.includes('\0') || /\p{Surrogate}/u.test(s);
 
-/** Add an error for every string in a parsed value that the database cannot store, under the same key as a Zod issue */
+const UNSTORABLE = 'This text has a character that cannot be saved. Remove it and try again.';
+
+/**
+ * Add an error for every string in a parsed value that the database cannot store, object keys included, under the same
+ * key as a Zod issue. A bad object key is reported on the object that holds it, so the key itself is never sent back.
+ */
 function collectUnstorableText(value: unknown, path: string, out: Record<string, string>): void {
   if (typeof value === 'string') {
-    if (cannotBeStored(value)) out[path || '_'] = 'This text has a character that cannot be saved. Remove it and try again.';
+    if (cannotBeStored(value)) out[path || '_'] = UNSTORABLE;
   } else if (value && typeof value === 'object') {
-    for (const [key, v] of Object.entries(value)) collectUnstorableText(v, path ? `${path}.${key}` : key, out);
+    for (const [key, v] of Object.entries(value)) {
+      if (cannotBeStored(key)) out[path || '_'] = UNSTORABLE;
+      else collectUnstorableText(v, path ? `${path}.${key}` : key, out);
+    }
   }
 }
 

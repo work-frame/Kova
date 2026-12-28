@@ -3,8 +3,12 @@
  * is in validate(), so every route that validates its input has it.
  */
 import { randomUUID } from 'node:crypto';
+import express from 'express';
+import { z } from 'zod';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import { errorHandler } from '../src/middleware/errorHandler.js';
+import { ok, validate } from '../src/shared/http.js';
 import { closeConnections, resetDatabase } from './helpers.js';
 import { adminUser, api, applicant, applicationBody, clearLimit, customer, IMG, PATH, productIn, shop, snapshot } from './seller-helpers.js';
 
@@ -65,6 +69,34 @@ describe('text that cannot be stored', () => {
     const c = await customer();
     const res = await api().patch('/api/v1/account/profile').set(c.h).send({ firstName: 'A\u0000', lastName: '\u0000B', phone: null });
     expect([res.status, Object.keys(res.body.fieldErrors)]).toEqual([422, ['firstName', 'lastName']]);
+  });
+
+  it('object keys are checked too, and a bad key is reported on its parent without being sent back', async () => {
+    // No KOVA schema accepts arbitrary keys today, so this uses a route of its own with the real validate()
+    const a = express().use(express.json());
+    a.post('/top', validate({ body: z.record(z.string(), z.unknown()) }), (_req, res) => ok(res, res.locals.body));
+    a.post('/nested', validate({ body: z.strictObject({ options: z.array(z.record(z.string(), z.unknown())) }) }), (_req, res) => ok(res, res.locals.body));
+    a.use(errorHandler);
+    for (const bad of ['Ade\u0000yemi', 'Ade\ud83dyemi']) {
+      for (const [path, body, field] of [['/top', { [bad]: 1 }, '_'], ['/top', { [bad]: { deep: bad } }, '_'], ['/top', { a: { b: { [bad]: 1 } } }, 'a.b'],
+        ['/nested', { options: [{ fine: 'x' }, { [bad]: 'x' }] }, 'options.1']] as const) {
+        const res = await request(a).post(path).send(body);
+        expect([res.status, res.body.code, Object.keys(res.body.fieldErrors)], path).toEqual([422, 'VALIDATION_FAILED', [field]]);
+        expect(JSON.stringify(res.body)).not.toContain('yemi');
+      }
+    }
+    const good = { 'Ọ̀ṣun 👜': { 'key with spaces': [null, 1, true, 'x'] } };
+    expect((await request(a).post('/top').send(good)).body.data).toEqual(good);
+  });
+
+  it('values read outside validate() cannot carry a NUL: seller ids give the normal 404, the checkout key must be a UUID', async () => {
+    const s = await shop();
+    const f = await productIn(s.sellerId);
+    for (const path of ['/products/%00', `/products/${f.id}%00`]) expect((await api().get(`/api/v1/seller${path}`).set(s.h)).status, path).toBe(404);
+    for (const part of ['colors', 'sizes', 'images']) expect((await api().delete(`${PATH}/${f.id}/${part}/%00`).set(s.h)).status, part).toBe(404);
+    expect((await api().patch('/api/v1/seller/variants/%00').set(s.h).send({ priceKobo: 1 })).status).toBe(404);
+    const key = await api().post('/api/v1/checkout').set({ ...s.h, 'Idempotency-Key': 'not-a-uuid' }).send({ addressId: randomUUID(), expectedTotal: 1 });
+    expect(key.status).toBe(422);
   });
 
   it('real text is untouched: accents, emoji, other scripts, quotes and SQL', async () => {

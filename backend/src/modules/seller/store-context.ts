@@ -76,8 +76,8 @@ export function requireStorePermission(permission: Permission, statuses: readonl
 
 /**
  * Write re-check (5.1 rule 4, lock order section 8: sellers 6, then seller_members 6b). Locks the store row (FOR SHARE,
- * or FOR UPDATE for a status change) and the caller's member row FOR SHARE, then checks membership, role and status
- * again. A suspension or member removal that committed after the guard ran is seen here and the write is refused.
+ * or FOR UPDATE when the transaction will update the store row itself; never FOR SHARE first and then an update, which
+ * can deadlock) and the caller's member row FOR SHARE, then checks membership, role and status again. A suspension or member removal that committed after the guard ran is seen here and the write is refused.
  */
 export async function lockStoreForWrite(
   tx: Tx,

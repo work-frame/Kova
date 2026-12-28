@@ -4,7 +4,7 @@
 Full-stack e-commerce build: existing Antigravity React frontend + new Node/TypeScript backend.
 
 Last updated: 2026-12-28
-Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 (migration `0006_seller_portal`, separate test cluster) APPROVED and closed 2026-12-18; step 4 fixes (amendment 7.2) approved and pushed (`9ab8ab6`); build step 2 (store guard, applications, admin seller review, ledger privilege startup check) APPROVED 2026-12-28 and pushed (`09fda4c`); step 3 not yet authorised. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
+Current phase: **Phase 1 (bag + wishlist) accepted (`7beee8e`). Phase 2 (checkout + orders) design revision 7 APPROVED (2026-12-12). Implementation authorised 2026-12-12. Steps 1 (`0004_money_bigint`, gate G6), 2 (`0005_checkout`) and 3 (checkout service and orders API, gates G2 and G5, `6be1376`) applied and passing on the owner's machine. Step 4 (outbox worker, gates G3 and G4) APPROVED (revision 11, 2026-12-17) after ten code reviews; applied as `6cfcbcc` and pushed with docs commit `ef235a1` (268/268). Stage 1, seller portal API: design revision 13 APPROVED by the owner 2026-12-18 (`docs/seller-portal.md`), all recommendations D1 to D13 with D4 Option A; build step 1 (migration `0006_seller_portal`, separate test cluster) APPROVED and closed 2026-12-18; step 4 fixes (amendment 7.2) approved and pushed (`9ab8ab6`); build step 2 (store guard, applications, admin seller review, ledger privilege startup check) APPROVED 2026-12-28 and pushed (`09fda4c`); a small step 2 deadlock fix is awaiting review; step 3 plan (revision 5) reviewed and its decisions made 2026-12-28, building not yet authorised. Design amendment 7.1 proposed, awaiting approval. Payment confirmation (G1) comes with payments, last.**
 
 Model: **multi-vendor marketplace** (like Jumia/Konga). Buyers need an account to buy. Portals: storefront, seller portal, admin portal.
 
@@ -38,7 +38,7 @@ The frontend already exists (built with Antigravity, React + TypeScript, current
 | Cache / rate limit | Redis: express-rate-limit + rate-limit-redis, login guard, refresh grace | In use |
 | Local dev | docker-compose.yml: Postgres 16, Redis 7, Mailpit | In use |
 | API docs | OpenAPI 3.1 at /api/docs | In use |
-| Tests | Vitest 3 + Supertest against kova_test database; smtp-server (dev only) for real SMTP tests | In use (465 passing on the owner's machine and in the workspace) |
+| Tests | Vitest 3 + Supertest against kova_test database; smtp-server (dev only) for real SMTP tests | In use (465 passing on the owner's machine; 467 in the workspace with the step 2 deadlock fix) |
 | Payments | Provider abstraction; Paystack or Flutterwave | Needs approval |
 
 ## 3. Existing frontend architecture
@@ -267,12 +267,16 @@ Connecting the storefront to the built APIs is phase 5.
 - 2026-12-28: **Owner's local run of seller step 2: 465/465** (26 files) after `git am` (Docker had to be started again after a reboot).
 - 2026-12-28: **Reviewer APPROVED seller step 2, 9/10**, no P0 or P1. All 8 interpretations accepted; checklist items 2, 3 and 6, commission bounds, close (D3), reopen, ledger privilege check, same-transaction audit and "no step 3 work" all pass. Two P2 follow-ups: (1) the status paragraph in `docs/seller-portal.md` mixed current and pre-approval wording; (2) a combined matrix testing every write route against every role and every store status together, deferred to step 3 as more write routes arrive.
 - 2026-12-28: **Owner pushed seller step 2** (`9ab8ab6..09fda4c`); working tree clean apart from the owner's untracked `CLAUDE.md`.
-- 2026-12-28: **P2 #1 docs fix** (documentation only, separate commit, awaiting review): the status paragraph in `docs/seller-portal.md` rewritten as the approval line plus a build-progress table; this file updated from "awaiting review" to approved and pushed. No code, tests, migrations or configuration changed.
+- 2026-12-28: **P2 #1 docs fix** (documentation only, separate commit, pushed by the owner as `18e1ebd`): the status paragraph in `docs/seller-portal.md` rewritten as the approval line plus a build-progress table; this file updated from "awaiting review" to approved and pushed. No code, tests, migrations or configuration changed.
+- 2026-12-28: **Seller step 3 plan, revisions 1 to 5** (planning only). The reviewer accepted revision 5 with no design blocker left. The owner's development database was checked against the repository with a read-only script: migration 0007 had not been applied there, it was applied with `npm run db:migrate`, and the check then passed. Step 3 needs no migration.
+- 2026-12-28: **Owner's decisions for step 3:** all recommendations for Q1, Q2, Q4, Q6 to Q10 and Q13 to Q18 accepted (Q7b option A, Q14 option A). Design amendments **M1-B** (a new variant on an ACTIVE product starts switched off) and **M2-A** (DRAFT and REJECTED products can be archived) approved. Q18 corrects the approved lock order for accepting an invitation (6.2b): lock the user row before any write. The design text is updated in the step 3 patch. Building step 3 still needs its own authorisation.
+- 2026-12-28: **Step 2 deadlock fix (Q14-A)** (separate commit, awaiting review). `PATCH /seller/application` locked the store row `FOR SHARE` and then updated it, so two edits at the same moment deadlocked and one got a 500. No data was damaged. It now takes `FOR UPDATE` first. Two new tests, both failing on the old code. Full suite 467/467.
 
 ## 10. Pending tasks
 
 - Approval of design amendment 7.1 (`docs/checkout-and-orders.md`). On approval of A1: change the worker back-off to 1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 5 h with its tests, README and this file together.
-- Review of the P2 #1 docs commit; push only after approval and the owner's say-so.
+- Review of the step 2 deadlock fix; push only after approval and the owner's say-so.
+- Owner's authorisation to build seller step 3 (plan revision 5), after the fix is pushed.
 - P2 #2 from the step 2 review: combined route x role x store status test matrix, built with step 3.
 - Owner's authorisation of seller build step 3 (products, variants, product review; applications can open in development and test after it).
 - G1 (payment confirmation racing checkout) before any payment feature.
@@ -334,7 +338,7 @@ Connecting the storefront to the built APIs is phase 5.
 
 ## 13. Testing status
 
-465 backend tests in 26 files (2026-12-28, seller step 2 approved; 465/465 on the owner's machine). Seller step 2 adds 113 in 5 files: `seller-policy.test.ts` 27, `seller-application.test.ts` 24, `seller-access.test.ts` 21, `admin-sellers.test.ts` 27, `ledger-privileges.test.ts` 14 (helpers in `seller-helpers.ts`); one approved test changed: the `kova_test_reset` name check in `test-db-safety.test.ts` now also allows `src/shared/ledgerPrivileges.ts`, which only checks for the role. Before step 2: 352 in 21 files (2026-12-19, step 4 follow-up fixes approved; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
+467 backend tests in 26 files (2026-12-28, with the step 2 deadlock fix, awaiting review; `seller-access.test.ts` is now 23). Before it: 465, passing on the owner's machine with seller step 2 approved. Seller step 2 adds 113 in 5 files: `seller-policy.test.ts` 27, `seller-application.test.ts` 24, `seller-access.test.ts` 21, `admin-sellers.test.ts` 27, `ledger-privileges.test.ts` 14 (helpers in `seller-helpers.ts`); one approved test changed: the `kova_test_reset` name check in `test-db-safety.test.ts` now also allows `src/shared/ledgerPrivileges.ts`, which only checks for the role. Before step 2: 352 in 21 files (2026-12-19, step 4 follow-up fixes approved; 334 with seller step 1 approved). Seller step 1 adds 66 in 3 files: `seller-schema.test.ts` 33, `migration-0006.test.ts` 5, `test-db-safety.test.ts` 28. The test connection is an ordinary (non-superuser) role. The test database is now on its own cluster (`postgres-test`, port 5433). Before seller step 1: 268 in 17 files (2026-12-17). Before step 4, 189 in 12 files (confirmed on the owner's machine with step 3).
 Step 4 adds 79 in 5 files: `outbox.test.ts` 44 (worker, G3 and G4, monitoring, scripts, owner alert, end to end),
 `outbox-adapters.test.ts` 8 (G3), `outbox-bounded.test.ts` 5, `shutdown.test.ts` 6, `reset.test.ts` 16 (test reset
 and background writes). 189 + 79 = 268. The suite migrates and empties only the separate test database (`TEST_DATABASE_URL`, `kova_test`),
@@ -353,4 +357,4 @@ Not started. Hosting target not chosen. Checklist so far: external uptime monito
 
 ## Next exact task
 
-**Review of the P2 #1 docs commit** (sent 2026-12-28), then the owner's push. Seller step 3 (products, variants, product review, with the P2 #2 combined test matrix) needs the owner's explicit authorisation; steps 3 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.
+**Review of the step 2 deadlock fix** (sent 2026-12-28), then the owner's push. Seller step 3 (products, variants, product review, with the P2 #2 combined test matrix) needs the owner's explicit authorisation; steps 3 to 7 each need their own approval. Amendment 7.1, the nodemailer advisory and the pg@9 `activeQuery` replacement remain separate decisions.

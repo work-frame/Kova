@@ -16,7 +16,7 @@ import * as seller from '../src/modules/seller/seller.service.js';
 import * as review from '../src/modules/admin/sellers.service.js';
 import { requireAuth } from '../src/middleware/auth.js';
 import {
-  adminApp, adminUser, adminWithMembership, api, applicant, applicationBody, BOTH_REVIEW_PATHS, clearLimit, customer,
+  adminApp, adminUser, adminWithMembership, api, applicant, applicationBody, auditRows, BOTH_REVIEW_PATHS, clearLimit, customer,
   member, OPEN_CONFIG, openApp, setStore, storeRow,
 } from './seller-helpers.js';
 import type { PolicyConfig } from '../src/config/sellerPolicy.js';
@@ -242,6 +242,39 @@ describe('writes check again under a lock (5.1 rule 4)', () => {
     await pool.query(`DELETE FROM seller_members WHERE user_id = $1`, [m.user.id]);
     const removed = await db.transaction((tx) => lockStoreForWrite(tx, ctx, 'store.read')).catch((e) => e);
     expect([removed.status, removed.code]).toEqual([404, 'NO_STORE']);
+  });
+
+  it('two edits of one application run one after the other: the second waits for the first, and both are saved', async () => {
+    const a = await applicant();
+    const ctx = (await findMembership(a.user.id))!;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => { locked = r; });
+    let secondLocked = false;
+    const first = seller.updateApplication(ctx, actor, { city: 'Yaba' }, { afterLock: async () => { locked(); await gate; } });
+    await holding;
+    const second = seller.updateApplication(ctx, actor, { state: 'Ogun' }, { afterLock: async () => { secondLocked = true; } });
+    await new Promise((r) => setTimeout(r, 300));
+    const lockedTogether = secondLocked;
+    release();
+    const results = await Promise.allSettled([first, second]);
+    // With a shared lock both edits hold the row, then each waits for the other to update it: a deadlock
+    expect(lockedTogether).toBe(false);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await storeRow(a.sellerId)).toMatchObject({ business_city: 'Yaba', business_state: 'Ogun' });
+    expect((await auditRows(a.sellerId, 'seller_application_updated')).map((r) => r.meta.fields)).toEqual([['city'], ['state']]);
+  });
+
+  it('two edits sent at the same moment through the API both succeed, every time (no deadlock, no 500)', async () => {
+    const a = await applicant();
+    for (let i = 0; i < 15; i++) {
+      const [r1, r2] = await Promise.all([{ city: `Town ${i}` }, { state: `State ${i}` }].map((body) =>
+        api().patch('/api/v1/seller/application').set(a.h).send(body)));
+      expect([r1.status, r2.status], `round ${i}`).toEqual([200, 200]);
+      expect(await storeRow(a.sellerId)).toMatchObject({ business_city: `Town ${i}`, business_state: `State ${i}` });
+    }
+    expect(await auditRows(a.sellerId, 'seller_application_updated')).toHaveLength(30);
   });
 
   it('write first: a suspension waits for the write transaction (FOR UPDATE against FOR SHARE), then applies', async () => {

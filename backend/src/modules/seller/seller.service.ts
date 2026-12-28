@@ -192,7 +192,8 @@ const fieldColumns = {
  */
 export async function updateApplication(store: StoreContext, actor: AuditActor, body: UpdateApplicationBody, hooks: WriteHooks = {}) {
   await db.transaction(async (tx) => {
-    await lockStoreForWrite(tx, store, 'application.write', { statuses: APPLICATION_EDIT_STATUSES });
+    // FOR UPDATE, because this transaction updates the store row. Two edits holding FOR SHARE would deadlock on the update.
+    await lockStoreForWrite(tx, store, 'application.write', { statuses: APPLICATION_EDIT_STATUSES, storeLock: 'update' });
     await hooks.afterLock?.();
     const [current] = await tx.select().from(s.sellers).where(sql`${s.sellers.id} = ${store.sellerId}`);
     const changes: Partial<typeof s.sellers.$inferInsert> = {};

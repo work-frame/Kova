@@ -176,6 +176,10 @@ The last three columns are the invitation and member operations of 6.2a, 6.2b an
 | 8 | `product_variants` | `FOR UPDATE` | `FOR UPDATE` | | | | | |
 | last | `users` (one row, the new member's) | | | | | | `FOR UPDATE`, before any write (Q18, 6.2b); the D8 trigger asks for it again when the member row is inserted (5.1 rule 7) | |
 
+"Last" in the `users` row is its place in the lock order: no operation takes another lock from this table after it. It
+does not mean "at the end of the transaction". Invitation accept takes its other locks (0, 6, 6c, 6d), then the user row,
+and only then writes anything (Q18).
+
 Applications also take the `users` row lock last, through the same trigger, when they insert the owner member.
 Promotions to ADMIN lock only that `users` row. The key revocation command (6.2c) takes the exclusive key lock
 (position 0) first, then quota guards (6c) in ascending store id, then invitations (6d) in ascending id. The email

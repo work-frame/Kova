@@ -11,7 +11,7 @@ import { STORE_QUOTAS } from './quotas.js';
 /** One line of text: no line breaks or other control characters (names also go into email subjects) */
 const line = z.string().trim().regex(/^\P{Cc}*$/u, 'Use plain text on one line.');
 /** Longer text: line breaks and tabs are fine, other control characters are not (PostgreSQL cannot store NUL) */
-const paragraph = z.string().trim().regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/, 'Remove the unusual control characters.');
+const paragraph = z.string().trim().regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]*$/, 'Remove the unusual control characters.');
 const sku = z.string().trim().toUpperCase().max(64, 'A SKU is at most 64 characters.')
   .regex(SKU_FORMAT, 'Use letters, digits and hyphens, starting with your store prefix (for example LAGO-BAG-01).');
 const sortOrder = z.number().int().min(0).max(10_000);

@@ -68,6 +68,23 @@ describe('create', () => {
     expect(max.body.data.sku).toBe(`${s.prefix}-TOTE-1`);
   });
 
+  it('long text: line breaks and tabs are kept; every other control character is refused, in products and in the store profile', async () => {
+    const s = await shop();
+    const f = await productIn(s.sellerId, 'ACTIVE');
+    const profile = (description: string) => api().patch('/api/v1/seller/store').set(s.h).send({ description });
+    const good = 'Handwoven in \u1eb8\u0300k\u1ecd\u0301.\n\n\tCare:\r\nwipe with a dry cloth. \u20a65,000 off';
+    expect((await patch(s.h, `/${f.id}`, { description: good })).body.data.description).toBe(good);
+    expect((await profile(good)).body.data.description).toBe(good);
+    // C0 (NUL, BEL, VT, ESC, US), DEL, and the C1 range at both ends and inside (NEL, CSI)
+    for (const c of ['\u0000', '\u0007', '\u000b', '\u001b', '\u001f', '\u007f', '\u0080', '\u0085', '\u009b', '\u009f']) {
+      const bad = `Handwoven in${c}Iseyin, Oyo State.`;
+      await refused(() => post(s.h, '', { categoryId: f.categoryId, name: 'Tote', description: bad }), [422, 'VALIDATION_FAILED']);
+      await refused(() => patch(s.h, `/${f.id}`, { description: bad }), [422, 'VALIDATION_FAILED']);
+      await refused(() => patch(s.h, `/${f.id}`, { name: `Tote${c}Bag` }), [422, 'VALIDATION_FAILED']);
+      await refused(() => profile(bad), [422, 'VALIDATION_FAILED']);
+    }
+  });
+
   it('refuses every field a seller may not set, at create and at edit (5.1 rule 6)', async () => {
     const s = await shop();
     const f = await productIn(s.sellerId);
@@ -381,7 +398,8 @@ describe('variants and SKUs', () => {
     const f = await productIn(s.sellerId, 'ACTIVE');
     const res = await patchVariant(s.h, f.variantId, { priceKobo: 2_000_000, compareAtKobo: 2_500_000, isActive: false });
     expect(res.body.data).toMatchObject({ minPriceKobo: 4_000_000, notVisible: null });
-    expect((await auditRows(s.sellerId)).slice(-2).map((r) => [r.type, r.meta])).toEqual([
+    // Both rows have the same time (one transaction), so the database returns them in either order: compare sorted
+    expect((await auditRows(s.sellerId)).slice(-2).map((r) => [r.type, r.meta]).sort()).toEqual([
       ['variant_price_changed', { productId: f.id, variantId: f.variantId, old: { priceKobo: 3_000_000, compareAtKobo: null }, new: { priceKobo: 2_000_000, compareAtKobo: 2_500_000 } }],
       ['variant_toggled', { productId: f.id, variantId: f.variantId, isActive: false }]]);
     expect((await patchVariant(s.h, f.variant2, { isActive: false })).body.data).toMatchObject({ minPriceKobo: 0, notVisible: 'NO_ACTIVE_VARIANT' });

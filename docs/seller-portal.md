@@ -9,7 +9,7 @@
 | 1. Migration `0006_seller_portal`, separate test cluster | Approved 2026-12-18, pushed (`7ceea35`) |
 | 2. Store guard, applications, admin seller review, startup checks | Approved 2026-12-28, pushed (`09fda4c`) |
 | Step 2 fix: application edits no longer deadlock | Approved 2026-12-28, pushed (`0f6c2a4`) |
-| 3. Products, variants, prices, product review | Authorised 2026-12-28, built, awaiting review |
+| 3. Products, variants, prices, product review | Approved 2026-12-28, pushed (`fa00f97`, `5840acc`) |
 | 4 to 7 | Not yet authorised |
 
 The owner's step 3 decisions of 2026-12-28 (Q1 to Q18, amendments M1-B and M2-A) are recorded in section 13 and written into the text they change.

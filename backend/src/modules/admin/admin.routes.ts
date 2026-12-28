@@ -5,14 +5,16 @@ import { clientIp, limit } from '../../middleware/rateLimit.js';
 import type { AuditActor } from '../../shared/audit.js';
 import { ok, validate } from '../../shared/http.js';
 import { approveBody, listSellersQuery, reasonBody, rejectBody, sellerIdParam } from '../seller/seller.schemas.js';
+import { adminProductsQuery, productIdParam } from '../seller/products.schemas.js';
 import { requireAdminMfa } from './admin-mfa.js';
+import * as products from './products.service.js';
 import * as sellers from './sellers.service.js';
 
 export const adminActor = (req: Request, res: Response): AuditActor => ({
   userId: authOf(res).userId, ip: clientIp(req), userAgent: req.get('user-agent') ?? undefined,
 });
 
-/** Route paths that make up each review group (6.1a). Product review arrives in build step 3. */
+/** Route paths that make up each review group (6.1a) */
 const SELLER_REVIEW_ROUTES = ['approve', 'reject', 'reopen', 'suspend', 'reinstate', 'close'].map((a) => `POST /admin/sellers/:sellerId/${a}`);
 const PRODUCT_REVIEW_ROUTES = ['approve', 'reject', 'take-down'].map((a) => `POST /admin/products/:productId/${a}`);
 
@@ -48,6 +50,22 @@ export function createAdminRouter(config: PolicyConfig, settings: sellers.Review
   });
   r.post('/admin/sellers/:sellerId/reopen', ...write, validate({ params: sellerIdParam, body: reasonBody }), async (req, res) => {
     ok(res, await sellers.reopenSeller(res.locals.params.sellerId, adminActor(req, res), res.locals.body));
+  });
+
+  r.get('/admin/products', ...admin, validate({ query: adminProductsQuery }), async (_req, res) => {
+    ok(res, await products.listProducts(res.locals.query));
+  });
+  r.get('/admin/products/:productId', ...admin, validate({ params: productIdParam }), async (_req, res) => {
+    ok(res, await products.getProduct(res.locals.params.productId));
+  });
+  r.post('/admin/products/:productId/approve', ...write, validate({ params: productIdParam }), async (req, res) => {
+    ok(res, await products.approveProduct(res.locals.params.productId, adminActor(req, res)));
+  });
+  r.post('/admin/products/:productId/reject', ...write, validate({ params: productIdParam, body: reasonBody }), async (req, res) => {
+    ok(res, await products.rejectProduct(res.locals.params.productId, adminActor(req, res), res.locals.body));
+  });
+  r.post('/admin/products/:productId/take-down', ...write, validate({ params: productIdParam, body: reasonBody }), async (req, res) => {
+    ok(res, await products.takeDownProduct(res.locals.params.productId, adminActor(req, res), res.locals.body));
   });
   return r;
 }

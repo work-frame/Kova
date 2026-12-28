@@ -179,6 +179,33 @@ async function renderSellerEvent(event: OutboxRow, timeoutMs: number, signal?: A
   }
 }
 
+const PRODUCT_EVENT_TYPES = new Set(['product.approved', 'product.rejected', 'product.taken_down']);
+
+/** Product review emails (seller portal 9.2), to the store owner. aggregate_id is the product id. */
+async function renderProductEvent(event: OutboxRow, timeoutMs: number, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail> {
+  const p = await boundedRead<SellerForMail & { productName: string }>(
+    `SELECT p.name AS "productName", s.store_name AS "storeName", u.email, u.first_name AS "firstName"
+     FROM products p JOIN sellers s ON s.id = p.seller_id JOIN users u ON u.id = s.user_id WHERE p.id = $1`,
+    [event.aggregateId], timeoutMs, signal, opts);
+  if (!p) throw new Error(`product ${event.aggregateId} not found`);
+  const reason = (event.payload as { reason?: string } | null)?.reason ?? 'not given';
+  const link = `${env.WEB_APP_URL}/seller`;
+  const wrap = (body: string) => `Hi ${p.firstName},\n\n${body}\n\nOpen your store: ${link}\n\nKOVA`;
+  switch (event.type) {
+    case 'product.approved':
+      return { to: p.email, subject: `KOVA: ${p.productName} is approved`,
+        text: wrap(`Good news: ${p.productName} from ${p.storeName} is approved and can now be sold on KOVA.`) };
+    case 'product.rejected':
+      return { to: p.email, subject: `KOVA: ${p.productName} was not approved`,
+        text: wrap(`We could not approve ${p.productName} from ${p.storeName}.\n\nReason: ${reason}\n\nYou can edit the product and send it for review again.`) };
+    case 'product.taken_down':
+      return { to: p.email, subject: `KOVA: ${p.productName} was taken off sale`,
+        text: wrap(`We took ${p.productName} from ${p.storeName} off sale. Orders already placed are not affected.\n\nReason: ${reason}\n\nYou can edit the product and send it for review again.`) };
+    default:
+      throw new Error(`unknown product event type: ${event.type}`);
+  }
+}
+
 export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<SkipMail | null> {
   if (event.type !== 'order.created') return null;
   // The same order renderEvent read: aggregate_id is the canonical order id for order events (not the payload)
@@ -189,6 +216,7 @@ export async function stillWanted(event: OutboxRow, timeoutMs = 30_000, signal?:
 
 export async function renderEvent(event: OutboxRow, timeoutMs = 30_000, signal?: AbortSignal, opts?: RenderOptions): Promise<OutgoingMail | SkipMail> {
   if (SELLER_EVENT_TYPES.has(event.type)) return renderSellerEvent(event, timeoutMs, signal, opts);
+  if (PRODUCT_EVENT_TYPES.has(event.type)) return renderProductEvent(event, timeoutMs, signal, opts);
   const o = await readOrder(event.aggregateId, timeoutMs, signal, opts);
   if (!o) throw new Error(`order ${event.aggregateId} not found`);
   const link = `${env.WEB_APP_URL}/account/orders/${o.orderNumber}`;

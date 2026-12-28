@@ -1,10 +1,12 @@
-/** Shared setup for the seller portal step 2 tests (applications, store guard, admin review). */
+/** Shared setup for the seller portal tests (applications, store guard, products, admin review). */
 import request from 'supertest';
 import { db, pool } from '../src/db/client.js';
 import { sellerMembers } from '../src/db/schema.js';
 import { redis } from '../src/shared/redis.js';
 import { createApp } from '../src/app.js';
 import type { PolicyConfig, ReviewCapabilities } from '../src/config/sellerPolicy.js';
+import { backgroundWork } from '../src/shared/background.js';
+import { makeCategory, makeProduct } from './fixtures.js';
 import { authed, login, makeUser } from './helpers.js';
 
 export const BOTH_REVIEW_PATHS: ReviewCapabilities = { admin: { sellerReview: true, productReview: true }, operator: null };
@@ -15,11 +17,10 @@ export const OPEN_CONFIG: Partial<PolicyConfig> = {
 };
 
 /**
- * Applications open: built with injected capabilities, because product review only arrives in build step 3 (6.1a).
- * The admin API is on with the development bypass.
+ * Applications open, with injected capabilities. The admin API is on with the development bypass.
  */
 export const openApp = createApp({ config: OPEN_CONFIG, capabilities: BOTH_REVIEW_PATHS });
-/** Admin API on with the bypass, but real capabilities, so applications stay closed (step 2) */
+/** Admin API on with the bypass; the applications switch is off, so applications stay closed */
 export const adminApp = createApp({ config: { ADMIN_API_ENABLED: 'true', ADMIN_MFA_DEV_BYPASS: 'true' } });
 
 export const api = (app = openApp) => request(app);
@@ -123,3 +124,94 @@ export async function setStore(sellerId: string, values: { status?: string; resu
   await pool.query(`UPDATE sellers SET status = COALESCE($2::seller_status, status), resubmissions = COALESCE($3, resubmissions) WHERE id = $1`,
     [sellerId, values.status ?? null, values.resubmissions ?? null]);
 }
+
+// ---- Products (step 3) ----
+
+export const IMG = 'https://img.kova.test/p';
+export const PATH = '/api/v1/seller/products';
+
+/** An APPROVED store with its owner signed in */
+export async function shop(body = applicationBody()) {
+  const a = await applicant(body);
+  await setStore(a.sellerId, { status: 'APPROVED' });
+  return { ...a, prefix: a.application.skuPrefix as string };
+}
+
+let p = 0;
+/**
+ * A complete product in the given status, inserted directly: a colour and a size in use, one of each not in use, two
+ * images and two variants (N30,000 and N40,000), with the store's own SKU prefix.
+ */
+export async function productIn(sellerId: string, status = 'DRAFT') {
+  const n = ++p;
+  const { rows: [{ prefix }] } = await pool.query(`SELECT sku_prefix AS prefix FROM sellers WHERE id = $1`, [sellerId]);
+  const cat = await makeCategory(`step3-${n}-${Math.random().toString(36).slice(2, 7)}`);
+  const slug = `item-${n}-${Math.random().toString(36).slice(2, 7)}`;
+  const { product, variants } = await makeProduct(sellerId, cat.id, slug, [{ price: 30_000, color: 'black', size: 'm', stock: 0 }, { price: 40_000, color: 'black', stock: 0 }]);
+  await pool.query(`UPDATE product_variants SET sku = $2 || '-' || sku WHERE product_id = $1`, [product.id, prefix]);
+  await pool.query(`UPDATE products SET status = $2::product_status, sku = $3, submitted_at = CASE WHEN $2 = 'PENDING_REVIEW' THEN now() END WHERE id = $1`,
+    [product.id, status, `${prefix}-M${n}`]);
+  const { rows: [spare] } = await pool.query(`INSERT INTO product_colors (product_id, code, name, hex, sort_order) VALUES ($1, 'spare', 'Spare', '#ffffff', 5) RETURNING id`, [product.id]);
+  const { rows: [spareSize] } = await pool.query(`INSERT INTO product_sizes (product_id, code, label, sort_order) VALUES ($1, 'xl', 'XL', 5) RETURNING id`, [product.id]);
+  const { rows: images } = await pool.query(`SELECT id FROM product_images WHERE product_id = $1 ORDER BY sort_order, id`, [product.id]);
+  return {
+    id: product.id, slug, categoryId: cat.id, prefix: prefix as string, variantId: variants[0].id, variant2: variants[1].id,
+    colorId: variants[0].colorId!, sizeId: variants[0].sizeId!, spareColorId: spare.id as string, spareSizeId: spareSize.id as string,
+    imageId: images[0].id as string, imageIds: images.map((i) => i.id as string),
+  };
+}
+export type Fixture = Awaited<ReturnType<typeof productIn>>;
+
+export async function productRow(id: string) {
+  return (await pool.query(`SELECT * FROM products WHERE id = $1`, [id])).rows[0];
+}
+export async function variantRow(id: string) {
+  return (await pool.query(`SELECT * FROM product_variants WHERE id = $1`, [id])).rows[0];
+}
+
+const SNAPSHOT_TABLES = ['products', 'product_colors', 'product_sizes', 'product_images', 'product_variants', 'inventory_movements',
+  'sellers', 'seller_members', 'seller_quota_guards', 'audit_events', 'outbox_events', 'orders', 'stock_reservations'];
+/** Every row of every table a seller or admin write can touch. Waits for background sign-in audit rows first. */
+export async function snapshot(): Promise<Record<string, unknown>> {
+  await backgroundWork.drain(5_000);
+  const out: Record<string, unknown> = {};
+  for (const t of SNAPSHOT_TABLES) {
+    out[t] = (await pool.query(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') AS rows FROM ${t} t`)).rows[0].rows;
+  }
+  return out;
+}
+
+/**
+ * Wait until `n` database sessions of this test database are really waiting for a lock, as PostgreSQL reports it.
+ * Replaces "sleep a while and hope it is blocked". Fails after 4 seconds.
+ */
+export async function waitUntilBlocked(n = 1) {
+  const deadline = Date.now() + 4_000;
+  for (;;) {
+    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+    if (rows[0].n >= n) return;
+    if (Date.now() > deadline) throw new Error(`expected ${n} session(s) waiting for a lock, saw ${rows[0].n}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+export type Outcome = { ok: true; value: unknown } | { ok: false; status?: number; code?: string; error: unknown };
+export const settle = (promise: Promise<unknown>): Promise<Outcome> => promise.then(
+  (value) => ({ ok: true as const, value }),
+  (error) => ({ ok: false as const, status: error?.status, code: error?.code ?? error?.cause?.code, error }));
+
+type Hooks = { attempts: number; beforeCommit?: () => Promise<void> };
+/**
+ * Run two writes in a fixed order: the second starts when the first has done all its work but not committed, and the
+ * first commits only once the second is really blocked by it. Retries are off, so a deadlock cannot be hidden.
+ */
+export async function inOrder(first: (h: Hooks) => Promise<unknown>, second: (h: Hooks) => Promise<unknown>): Promise<[Outcome, Outcome]> {
+  let p2: Promise<Outcome> | undefined;
+  const r1 = await settle(first({ attempts: 1, beforeCommit: async () => {
+    p2 = settle(second({ attempts: 1 }));
+    await waitUntilBlocked();
+  } }));
+  if (!p2) throw new Error(`the first write never reached its commit: ${JSON.stringify(r1)}`);
+  return [r1, await p2];
+}
+export const short = (o: Outcome) => (o.ok ? 'ok' : `${o.status ?? ''} ${o.code ?? String(o.error)}`.trim());

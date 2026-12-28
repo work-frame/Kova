@@ -1,5 +1,5 @@
 import type { RequestHandler, Response } from 'express';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { db, type Tx } from '../../db/client.js';
 import { authOf } from '../../middleware/auth.js';
 import { AppError } from '../../shared/errors.js';
@@ -54,19 +54,20 @@ export const loadStoreContext: RequestHandler = async (_req, res, next) => {
 };
 Object.defineProperty(loadStoreContext, 'name', { value: 'loadStoreContext' });
 
-type PermissionGuard = RequestHandler & { permission: Permission; statuses: readonly StoreStatus[] | null };
+type PermissionGuard = RequestHandler & { permission: Permission | readonly Permission[]; statuses: readonly StoreStatus[] | null };
+
+export const permissionDenied = () => new AppError(403, 'STORE_PERMISSION_DENIED', 'Your role in this store does not allow this.');
 
 /**
  * Role check (5.3, 403) then store status check (3.2, 409). `statuses` null means every status. Tagged with its
- * permission so the S2 tests can read the route table.
+ * permission so the S2 tests can read the route table. With a list, the caller needs at least ONE of the permissions:
+ * used when the body decides which one applies, and the handler then checks every field sent (PATCH variant, 5.3).
  */
-export function requireStorePermission(permission: Permission, statuses: readonly StoreStatus[] | null = null): PermissionGuard {
+export function requireStorePermission(permission: Permission | readonly Permission[], statuses: readonly StoreStatus[] | null = null): PermissionGuard {
   const guard: RequestHandler = (_req, res, next) => {
     const store = storeOf(res);
     if (!store) return next(noStore());
-    if (!roleAllows(store.role, permission)) {
-      return next(new AppError(403, 'STORE_PERMISSION_DENIED', 'Your role in this store does not allow this.'));
-    }
+    if (![permission].flat().some((p) => roleAllows(store.role, p as Permission))) return next(permissionDenied());
     if (statuses && !statuses.includes(store.status)) return next(statusNotAllowed(store.status));
     next();
   };
@@ -77,12 +78,14 @@ export function requireStorePermission(permission: Permission, statuses: readonl
 /**
  * Write re-check (5.1 rule 4, lock order section 8: sellers 6, then seller_members 6b). Locks the store row (FOR SHARE,
  * or FOR UPDATE when the transaction will update the store row itself; never FOR SHARE first and then an update, which
- * can deadlock) and the caller's member row FOR SHARE, then checks membership, role and status again. A suspension or member removal that committed after the guard ran is seen here and the write is refused.
+ * can deadlock) and the caller's member row FOR SHARE, then checks membership, role and status again. A suspension or
+ * member removal that committed after the guard ran is seen here and the write is refused. With a list, the caller
+ * needs ALL of the permissions.
  */
 export async function lockStoreForWrite(
   tx: Tx,
   store: Pick<StoreContext, 'sellerId' | 'userId'>,
-  permission: Permission,
+  permission: Permission | readonly Permission[],
   opts: { statuses?: readonly StoreStatus[]; storeLock?: 'share' | 'update' } = {},
 ): Promise<StoreContext> {
   const lock = opts.storeLock === 'update' ? sql`FOR UPDATE` : sql`FOR SHARE`;
@@ -93,10 +96,61 @@ export async function lockStoreForWrite(
     sql`SELECT role FROM seller_members WHERE seller_id = ${store.sellerId} AND user_id = ${store.userId} FOR SHARE`);
   if (!memberRows[0]) throw noStore();
   const fresh: StoreContext = { sellerId: store.sellerId, userId: store.userId, role: memberRows[0].role, status: sellerRows[0].status };
-  if (!roleAllows(fresh.role, permission)) throw new AppError(403, 'STORE_PERMISSION_DENIED', 'Your role in this store does not allow this.');
+  if (![permission].flat().every((p) => roleAllows(fresh.role, p as Permission))) throw permissionDenied();
   if (opts.statuses && !opts.statuses.includes(fresh.status)) throw statusNotAllowed(fresh.status);
   return fresh;
 }
+
+// ---- Products (build step 3) ----
+
+export type ProductStatus = 'DRAFT' | 'PENDING_REVIEW' | 'ACTIVE' | 'REJECTED' | 'ARCHIVED';
+
+const DRAFT_WORK: readonly StoreStatus[] = ['PENDING', 'REJECTED', 'APPROVED'];
+const LIVE_WORK: readonly StoreStatus[] = ['APPROVED'];
+
+/**
+ * What can be done to a product, by its status and by the store's status (3.2 and 3.4, with the owner's decisions of
+ * 2026-12-28: M1-B, M2-A, Q7b-A). A status that is not listed is refused. The only place this is written; the route
+ * check and the check under the locks both use it.
+ */
+export const PRODUCT_OPS = {
+  /** Content and images (D4 Option A on ACTIVE), prices, variant on/off */
+  edit: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK, ACTIVE: LIVE_WORK },
+  /** Colours, sizes and new variants (M1-B on ACTIVE: a new variant starts switched off) */
+  parts: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK, ACTIVE: LIVE_WORK },
+  /** Model and variant SKUs (Q7b-A) */
+  sku: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK },
+  submit: { DRAFT: LIVE_WORK, REJECTED: LIVE_WORK },
+  withdraw: { PENDING_REVIEW: LIVE_WORK },
+  /** M2-A: DRAFT and REJECTED too */
+  archive: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK, ACTIVE: LIVE_WORK },
+  restore: { ARCHIVED: LIVE_WORK },
+} as const satisfies Record<string, Partial<Record<ProductStatus, readonly StoreStatus[]>>>;
+export type ProductOp = keyof typeof PRODUCT_OPS;
+
+const statusText: Record<ProductStatus, string> = {
+  DRAFT: 'a draft', PENDING_REVIEW: 'waiting for review', ACTIVE: 'live', REJECTED: 'not approved', ARCHIVED: 'archived',
+};
+export const productStatusNotAllowed = (status: ProductStatus) =>
+  new AppError(409, 'PRODUCT_STATUS_NOT_ALLOWED', `This product is ${statusText[status]}. This action is not available now.`)
+    .with({ productStatus: status });
+
+/** Store statuses in which the store profile and drafts can be edited (3.2) */
+export const PROFILE_EDIT_STATUSES = DRAFT_WORK;
+/** Store statuses for submit, withdraw and restore (3.2) */
+export const LIVE_STATUSES = LIVE_WORK;
+
+/** Product status first, then the store status that this product status needs. Throws 409. */
+export function assertProductOp(op: ProductOp, productStatus: ProductStatus, storeStatus: StoreStatus): void {
+  const stores = (PRODUCT_OPS[op] as Partial<Record<ProductStatus, readonly StoreStatus[]>>)[productStatus];
+  if (!stores) throw productStatusNotAllowed(productStatus);
+  if (!stores.includes(storeStatus)) throw statusNotAllowed(storeStatus);
+}
+
+export type ProductRef = { id: string; status: ProductStatus };
+export const productOf = (res: Response) => res.locals.product as ProductRef;
+
+const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 /**
  * Store scoping for resource lookups (5.1 rule 2): a row of another store is answered exactly like a missing row
@@ -107,10 +161,64 @@ export async function findStoreProduct(
   sellerId: string,
   productId: string,
   lock: 'none' | 'share' | 'update' = 'none',
-): Promise<{ id: string; status: string }> {
+): Promise<ProductRef> {
   const suffix = lock === 'update' ? sql`FOR UPDATE` : lock === 'share' ? sql`FOR SHARE` : sql``;
-  const { rows } = await exec.execute<{ id: string; status: string }>(
+  if (!isUuid(productId)) throw AppError.notFound('Product');
+  const { rows } = await exec.execute<ProductRef>(
     sql`SELECT id, status FROM products WHERE id = ${productId} AND seller_id = ${sellerId} ${suffix}`);
   if (!rows[0]) throw AppError.notFound('Product');
   return rows[0];
 }
+
+const CHILDREN = {
+  colorId: { table: sql`product_colors`, name: 'Colour' },
+  sizeId: { table: sql`product_sizes`, name: 'Size' },
+  imageId: { table: sql`product_images`, name: 'Image' },
+} as const satisfies Record<string, { table: SQL; name: string }>;
+
+/**
+ * Scoped lookup in the route, before the body is validated: another store's product, an unknown id and text that is
+ * not an id all get the same 404. A colour, size or image must belong to that product, or it is the same kind of 404.
+ * Then the status check for the operation (409). Sets res.locals.product. The service checks it all again under locks.
+ */
+export function loadStoreProduct(op: ProductOp | null, child?: keyof typeof CHILDREN): RequestHandler {
+  const handler: RequestHandler = async (req, res, next) => {
+    try {
+      const store = storeOf(res);
+      const product = await findStoreProduct(db, store.sellerId, String(req.params.productId));
+      if (child) {
+        const id = String(req.params[child]);
+        const { rows } = isUuid(id)
+          ? await db.execute(sql`SELECT 1 FROM ${CHILDREN[child].table} WHERE id = ${id} AND product_id = ${product.id}`) : { rows: [] };
+        if (!rows.length) throw AppError.notFound(CHILDREN[child].name);
+      }
+      if (op) assertProductOp(op, product.status, store.status);
+      res.locals.product = product;
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+  Object.defineProperty(handler, 'name', { value: 'loadStoreProduct' });
+  return handler;
+}
+
+/** The same for /seller/variants/:variantId, whose product comes from the variant */
+export const loadStoreVariant: RequestHandler = async (req, res, next) => {
+  try {
+    const store = storeOf(res);
+    const variantId = String(req.params.variantId);
+    const { rows } = isUuid(variantId)
+      ? await db.execute<ProductRef>(sql`
+          SELECT p.id, p.status FROM product_variants v JOIN products p ON p.id = v.product_id
+          WHERE v.id = ${variantId} AND p.seller_id = ${store.sellerId}`)
+      : { rows: [] };
+    if (!rows[0]) throw AppError.notFound('Variant');
+    assertProductOp('edit', rows[0].status, store.status);
+    res.locals.product = rows[0];
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+Object.defineProperty(loadStoreVariant, 'name', { value: 'loadStoreVariant' });

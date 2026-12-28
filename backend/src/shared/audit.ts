@@ -11,7 +11,12 @@ export type AuditType =
   | 'outbox_failed' | 'outbox_retry'
   // seller portal 9.1 (step 2: store lifecycle)
   | 'seller_applied' | 'seller_application_updated' | 'seller_resubmitted' | 'seller_approved' | 'seller_rejected'
-  | 'seller_suspended' | 'seller_reinstated' | 'seller_closed' | 'seller_reopened';
+  | 'seller_suspended' | 'seller_reinstated' | 'seller_closed' | 'seller_reopened'
+  // step 3: store profile, products and variants
+  | 'seller_profile_updated'
+  | 'product_created' | 'product_updated' | 'product_submitted' | 'product_withdrawn' | 'product_approved'
+  | 'product_rejected' | 'product_taken_down' | 'product_archived' | 'product_restored'
+  | 'variant_created' | 'variant_price_changed' | 'variant_toggled' | 'variant_sku_changed';
 
 /** Who did it and from where, for audit rows written by request handlers */
 export type AuditActor = { userId: string | null; ip?: string; userAgent?: string };

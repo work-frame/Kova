@@ -107,6 +107,26 @@ The owner approved revision 13 and accepted **every recommendation below, D1 to 
 | D12 | Staff may adjust stock, with reasons and the ledger | Permission table as written |
 | D13 | No real-store approval before the admin portal | No operator command is built; applications stay closed in staging and production until admin MFA |
 
+### Step 3 decisions (owner, 2026-12-28)
+
+| # | Decided | Where |
+|---|---|---|
+| Q1 | 8 images per product | 6.7 |
+| Q2 | A draft needs a category and a name | 3.4 |
+| Q4 | ARCHIVED products are read only, except restore | 3.4 |
+| Q6 | The slug is set once | 7.4 |
+| Q7a, Q7b-A | The exact fields a seller may set; SKUs editable in DRAFT and REJECTED only | 6.3, 3.4 |
+| Q8 | Audit: field names by default, old and new values for the D4 fields, SKUs and prices | 9.1 |
+| Q9 | Approve needs the store APPROVED and runs the submit checks again | 3.4 |
+| Q10 | One shared retry, `withTxRetry` | 8 |
+| Q13, Q16 | The ₦50 million cap covers compare-at; the large-change guard covers switched-off variants of a live product | 7.2 |
+| Q14-A | The application deadlock fixed first, as its own patch | pushed as `0f6c2a4` |
+| Q15 | Restore does not run the submit checks; it reports what fails | 3.4 |
+| Q17 | A live product keeps an image, a subtitle and a description | 3.4 |
+| Q18 | Invitation accept locks the user first and inserts the member before marking the invitation (built in step 6) | 6.2b, 8 |
+| M1-B | On a live product, colours, sizes and new variants are allowed; a new variant starts switched off | 3.4 |
+| M2-A | DRAFT and REJECTED products can be archived | 3.4 |
+
 ### Decisions for the owner (the options as they were presented)
 
 | # | Question | Recommendation |

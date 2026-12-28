@@ -95,9 +95,14 @@ asks whether the CAC number is required for registered businesses now.
 
 | Rule | Detail |
 |---|---|
-| Submit needs | Category, name, subtitle, description, at least 1 image, at least 1 active variant with price and SKU. Store APPROVED |
+| New draft | Needs a category and a name. Subtitle and description may be empty in DRAFT and REJECTED only (Q2) |
+| Submit needs | Category, name, subtitle, description, at least 1 image, at least 1 active variant with price and SKU. Store APPROVED. Admin approve runs the same checks again under the locks and also needs the store APPROVED (Q9) |
 | Edits while PENDING_REVIEW | Not allowed (withdraw to DRAFT first). The admin reviews what was submitted |
-| Edits while ACTIVE | Price, compare-at price, stock and variant on/off apply at once. Content edits: D4 |
+| Edits while ACTIVE | Price, compare-at price, stock and variant on/off apply at once. Content edits: D4. The product keeps at least 1 image and a non-empty subtitle and description, else 422 `ACTIVE_PRODUCT_INCOMPLETE` (Q17) |
+| New variants, colours and sizes while ACTIVE | Allowed (amendment M1-B). A new variant always starts switched off; `isActive: true` is refused with 422 `VARIANT_STARTS_INACTIVE`. The seller then switches it on with `PATCH /seller/variants/:variantId` |
+| SKUs | Model and variant SKUs can change in DRAFT and REJECTED only (Q7b-A) |
+| Archive | From ACTIVE, and from DRAFT and REJECTED (amendment M2-A). Drafts can be archived in PENDING, REJECTED and APPROVED stores; a live product only in an APPROVED one |
+| While ARCHIVED | Read only, except restore (Q4) |
 | Take down | Admin moves ACTIVE to REJECTED with a reason. Bag lines become unavailable, checkout refuses (existing rules) |
-| Restore | ARCHIVED goes back through review, never straight to ACTIVE |
+| Restore | ARCHIVED goes back through review, never straight to ACTIVE. The submit checks do not stop it; the answer lists what fails (`failedChecks`), approve refuses it, and the seller can withdraw to DRAFT and fix it (Q15) |
 | Delete | Never. Products and variants are archived, so past orders and holds keep their references |

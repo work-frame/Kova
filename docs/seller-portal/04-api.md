@@ -8,8 +8,9 @@ file. The index, status and change history are in [`docs/seller-portal.md`](../s
 
 ## 6. API
 
-All under `/api/v1`, JSON, the existing error format. Prices in naira in requests and responses (kobo inside),
-as in the bag and checkout APIs. Lists use the existing page/limit pattern (max 50).
+All under `/api/v1`, JSON, the existing error format. Prices on the seller and
+admin product routes are whole kobo, and the field names say so (`priceKobo`, `compareAtKobo`, `minPriceKobo`), as in the
+approved step 3 plan. The buyer routes (catalogue, bag, checkout) stay in naira. Lists use the existing page/limit pattern (max 50).
 
 ### 6.1 Application and store
 
@@ -117,7 +118,7 @@ step 1. What the second one gets depends on what it asks for:
 The partial unique index on (store, email) stays as a backstop for the same-email case: if any code path ever
 skipped the guard, the second insert would be refused and the service maps that unique violation (`23505` on this
 index) to the same 409. Accepting an invitation locks its row `FOR UPDATE`, checks it is open and unexpired
-at `clock_timestamp()`, then sets `accepted_at` and creates the member row in the same transaction (6.2b).
+at `clock_timestamp()`, then sets `accepted_at` and creates the member row in the same transaction (6.2b; the member row is written first).
 
 An expiry job is not needed: expired invitations are closed when someone invites the same email again, and they
 never count or work in the meantime.
@@ -134,8 +135,8 @@ after locking:
 | 1 | Store `FOR SHARE`, caller's member row `FOR SHARE` | same | Store `FOR SHARE` (status must allow members) |
 | 2 | Quota guard `FOR UPDATE` | same | same |
 | 3 | Invitation row `FOR UPDATE` | same | same |
-| 4 | Re-check: still open (`accepted_at` and `revoked_at` NULL). If not: 409 `INVITATION_NOT_OPEN` | same | Re-check: still open **and** `expires_at > clock_timestamp()`, email matches the signed-in user, the account is not ADMIN (D8: 403 `ADMIN_ACCOUNT_NOT_ALLOWED`), user in no store. If revoked or replaced: 410 `INVITATION_NOT_VALID`; expired: 410 `INVITATION_EXPIRED` |
-| 5 | In order, in the same transaction: (a) close the old row (`REPLACED`); (b) generate a **new random invitation id** (UUID v4 from the crypto random source; never reuse or derive from the old id); (c) derive the new token from the new id with the **current** key; (d) insert the new row with the new id, `token_hash`, `token_key_id`, same email and role, new expiry; (e) insert the new outbox event (payload: the new id); (f) audit; commit | Close it (`REVOKED`), audit | Set `accepted_at`, insert the member row, audit |
+| 4 | Re-check: still open (`accepted_at` and `revoked_at` NULL). If not: 409 `INVITATION_NOT_OPEN` | same | **Lock the signed-in user's `users` row `FOR UPDATE`, before any write (Q18).** Then re-check: still open **and** `expires_at > clock_timestamp()`, email matches the signed-in user, the account is not ADMIN (D8: 403 `ADMIN_ACCOUNT_NOT_ALLOWED`), user in no store. If revoked or replaced: 410 `INVITATION_NOT_VALID`; expired: 410 `INVITATION_EXPIRED` |
+| 5 | In order, in the same transaction: (a) close the old row (`REPLACED`); (b) generate a **new random invitation id** (UUID v4 from the crypto random source; never reuse or derive from the old id); (c) derive the new token from the new id with the **current** key; (d) insert the new row with the new id, `token_hash`, `token_key_id`, same email and role, new expiry; (e) insert the new outbox event (payload: the new id); (f) audit; commit | Close it (`REVOKED`), audit | Insert the member row, **then** set `accepted_at` and `accepted_by`, audit (Q18) |
 
 Because every path locks the quota guard and then the row, operations on one invitation run one after the other,
 and the second always sees the first's committed result:
@@ -154,15 +155,14 @@ and never updates the old row's token. The old token hash stays on the closed ro
 late. Required test: with the same key, the new token differs from the old one, the old one is refused after the
 resend, and the new one works.
 
-**Why accept inserts the member row last, and what happens across stores.** Accept does not lock any member row
-(the person is not a member yet); it inserts the new row as its last write, after the quota guard and the
-invitation row are locked. The "user in no store" re-check in step 4 is a read, so two accepts by the same person
-for invitations from **two different stores** can both pass it: they take different quota guards and different
-invitation rows, so nothing serializes them. The unique index on `seller_members.user_id` decides: the second
-insert waits for the first transaction, then fails with a unique violation if the first committed (or succeeds if
-the first rolled back). The service maps that violation to 409 `ALREADY_IN_STORE`, and the second transaction
-rolls back, so its invitation stays open. No deadlock is possible: the second waits only on the first's index
-entry, and the first never waits on anything the second holds.
+**Why accept locks the user first, and what happens across stores (corrected by Q18, 2026-12-28).** Accept does not
+lock any member row (the person is not a member yet). Saving `accepted_by` takes a weak foreign-key lock on the user
+row, and inserting the member makes the D8 trigger ask for the strong one. In the order first written here (mark the
+invitation accepted, then insert the member) that is an upgrade of a shared lock, and it can deadlock: 6 of 28 timings
+for one person accepting two stores' invitations at once, 10 of 28 for applying while accepting. So accept takes the
+user row `FOR UPDATE` before any write, and inserts the member before marking the invitation. Two accepts by one person
+then run one after the other: the second sees the membership in step 4 and answers 409 `ALREADY_IN_STORE`, and its
+invitation stays open. The unique index on `seller_members.user_id` stays as the final authority.
 
 Required tests: each race in both orders, using a test pause between steps 3 and 5 (the same technique as the G4
 outbox tests); and two accepts by one person for two stores at once: exactly one membership, the other 409
@@ -339,18 +339,29 @@ configuration; key rotation: an invitation made with the old key still sends whi
 | Method and path | Permission | Notes |
 |---|---|---|
 | `GET /seller/products` | `store.read` | Filter by status, search, page |
-| `POST /seller/products` | `products.write` | Creates a DRAFT. Category must exist. Slug generated (unique). Model SKU must start with the store prefix |
+| `POST /seller/products` | `products.write` | Creates a DRAFT. Needs a category and a name (Q2). Category must exist. Slug generated (unique, 7.4). Model SKU must start with the store prefix |
 | `GET /seller/products/:productId` | `store.read` | Everything, including variants with stock, held and available, review note |
-| `PATCH /seller/products/:productId` | `products.write` | Content fields. Allowed by status (section 3.4, D4) |
+| `PATCH /seller/products/:productId` | `products.write` | name, subtitle, description, categoryId, sku, materials, careInstructions, specifications, and `images` (the whole list, in order, so one edit can change all four D4 fields and be one audit row). Any other field: 422 (Q7a). Allowed by status (section 3.4, D4). The slug never changes (Q6) |
 | `POST /seller/products/:productId/submit` | `products.write` | DRAFT or REJECTED → PENDING_REVIEW after the submit checks |
 | `POST /seller/products/:productId/withdraw` | `products.write` | PENDING_REVIEW → DRAFT |
-| `POST /seller/products/:productId/archive` | `products.write` | ACTIVE → ARCHIVED |
-| `POST /seller/products/:productId/restore` | `products.write` | ARCHIVED → PENDING_REVIEW |
+| `POST /seller/products/:productId/archive` | `products.write` | ACTIVE, DRAFT or REJECTED → ARCHIVED (M2-A) |
+| `POST /seller/products/:productId/restore` | `products.write` | ARCHIVED → PENDING_REVIEW, with `failedChecks` in the answer (Q15) |
 | `POST/PATCH/DELETE /seller/products/:productId/colors[/:colorId]` | `products.write` | Delete refused while a variant uses it |
 | `POST/PATCH/DELETE /seller/products/:productId/sizes[/:sizeId]` | `products.write` | Same |
 | `POST/PATCH/DELETE /seller/products/:productId/images[/:imageId]` | `products.write` | URL rule in 6.3a. D6 decides how files reach the host |
 | `POST /seller/products/:productId/variants` | `products.write` | Colour and size must belong to this product (DB-enforced). SKU must start with the prefix. Initial stock goes in as an `OPENING` movement |
-| `PATCH /seller/variants/:variantId` | `prices.write` for price fields, `products.write` for `isActive` | Section 7.2 |
+| `PATCH /seller/variants/:variantId` | `prices.write` for price fields, `products.write` for `isActive` and `sku` | Section 7.2. At least one of the two before the body is read, then every field sent needs its own; one missing refuses the whole request |
+
+**Order of the checks on a product route:** signed in (401); admin account (403), no store (404), role (403), store
+status (409); rate limit (429); the product, then its colour, size or image (404); product status, and the store status
+that this product status needs (409); body (422); then everything again under the locks. Another store's id, an unknown
+id, text that is not an id and a child of another product get the same 404, whatever the body holds. Admin routes keep
+422 for a malformed id.
+
+**Error codes:** 409 `PRODUCT_STATUS_NOT_ALLOWED`, `STORE_STATUS_NOT_ALLOWED`, `QUOTA_REACHED`, `SKU_TAKEN`,
+`VARIANT_EXISTS` (same colour and size), `COLOR_CODE_TAKEN`, `SIZE_CODE_TAKEN`, `COLOR_IN_USE`, `SIZE_IN_USE`; 422
+`VALIDATION_FAILED`, `SUBMIT_CHECKS_FAILED`, `LARGE_PRICE_CHANGE`, `VARIANT_STARTS_INACTIVE`, `ACTIVE_PRODUCT_INCOMPLETE`,
+`IMAGE_URL_NOT_ALLOWED`; 503 `BUSY`, `IMAGE_HOSTING_NOT_CONFIGURED`.
 
 ### 6.3a Image URLs (until D6 is built)
 
@@ -611,7 +622,7 @@ Quotas per store, kept in one settings file:
 | Variants per product | 100 |
 | Colours per product | 20 |
 | Sizes per product | 30 |
-| Images per product | 12 |
+| Images per product | 8 (D4; corrected from 12 by Q1) |
 | Members + usable invitations (open and not expired), combined | 10 |
 | Stock per variant | 100,000 |
 

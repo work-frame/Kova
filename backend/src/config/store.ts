@@ -16,4 +16,6 @@ export const STORE = {
   /** Bag limits. Units per line also never exceed available stock. The database check (cart_items_qty_max) must match. */
   maxQtyPerLine: 10,
   maxBagLines: 50,
+  /** Highest price a seller may set, in kobo (N50 million). Also the highest compare-at price. The database ceiling is N1 billion. */
+  maxUnitPriceKobo: 5_000_000_000,
 } as const;

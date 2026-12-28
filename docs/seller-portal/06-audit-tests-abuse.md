@@ -18,8 +18,8 @@ events.
 |---|---|
 | Store | `seller_applied`, `seller_application_updated`, `seller_resubmitted`, `seller_approved`, `seller_rejected`, `seller_suspended`, `seller_reinstated`, `seller_closed`, `seller_profile_updated` (changed field names), `seller_reopened`; `invitation_key_revoked` (incident, 6.2c) |
 | Members | `seller_member_invited`, `seller_invitation_revoked`, `seller_member_joined`, `seller_member_role_changed`, `seller_member_removed`; `reauthenticated` (only if D10, 6.8) |
-| Products | `product_created`, `product_updated` (changed field names; on an ACTIVE product also the old and new value of name, description, category id and image URL list, if D4 Option A is chosen), `product_submitted`, `product_withdrawn`, `product_approved`, `product_rejected`, `product_taken_down`, `product_archived`, `product_restored` |
-| Variants and stock | `variant_created`, `variant_price_changed` (old, new), `variant_toggled`, `stock_adjusted` (delta, reason, stock after; also the ledger row) |
+| Products | `product_created`, `product_updated` (changed field names; the old and new model SKU when it changes; on an ACTIVE product also the old and new value of name, description, category id and image URL list, if D4 Option A is chosen), `product_submitted`, `product_withdrawn`, `product_approved`, `product_rejected`, `product_taken_down`, `product_archived`, `product_restored` |
+| Variants and stock | `variant_created`, `variant_price_changed` (old, new), `variant_toggled`, `variant_sku_changed` (old, new; Q7b-A), `stock_adjusted` (delta, reason, stock after; also the ledger row) |
 | Orders | `seller_order_shipped`, `seller_order_delivered` (also `order_events` rows for the timeline) |
 
 Each row has `user_id` (the actor), `seller_id`, ip, user agent and a `meta` with ids and changed values.

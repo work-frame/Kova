@@ -24,6 +24,30 @@ export function slugify(name: string): string {
     .replace(/-+$/g, '');
 }
 
+/** Product slugs that a public route already uses: GET /products/filters */
+const RESERVED_PRODUCT_SLUGS = new Set(['filters']);
+const MAX_SLUG = 60;
+
+/** First choice of slug for a product name. A name with no letters or digits becomes `product`. */
+export const productSlugBase = (name: string) => slugify(name) || 'product';
+
+/** The slug with a number: `base-2`, shortened so the whole stays within 60 characters */
+export function numberedSlug(base: string, n: number): string {
+  const suffix = `-${n}`;
+  return `${base.slice(0, MAX_SLUG - suffix.length).replace(/-+$/, '')}${suffix}`;
+}
+
+/** Slugs to try, in order, for numbers `from` to `from + count - 1`. Number 1 is the base itself, unless it is reserved. */
+export function productSlugCandidates(base: string, from: number, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => from + i)
+    .filter((n) => n > 1 || !RESERVED_PRODUCT_SLUGS.has(base))
+    .map((n) => (n === 1 ? base : numberedSlug(base, n)));
+}
+
+/** Model and variant SKUs (7.4): capital letters, digits and hyphens, starting with the store prefix and a hyphen */
+export const SKU_FORMAT = /^[A-Z0-9]+(-[A-Z0-9]+)+$/;
+export const skuHasPrefix = (sku: string, prefix: string) => sku.startsWith(`${prefix}-`);
+
 export const SKU_PREFIX_FORMAT = /^[A-Z0-9]{2,6}$/;
 
 export function isUsableSkuPrefix(prefix: string): boolean {

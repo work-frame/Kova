@@ -17,14 +17,14 @@ import * as review from '../src/modules/admin/sellers.service.js';
 import { requireAuth } from '../src/middleware/auth.js';
 import {
   adminApp, adminUser, adminWithMembership, api, applicant, applicationBody, auditRows, BOTH_REVIEW_PATHS, clearLimit, customer,
-  member, OPEN_CONFIG, openApp, setStore, storeRow,
+  member, OPEN_CONFIG, openApp, setStore, storeRow, waitUntilBlocked,
 } from './seller-helpers.js';
 import type { PolicyConfig } from '../src/config/sellerPolicy.js';
 
 afterAll(closeConnections);
 beforeEach(resetDatabase);
 
-type Handle = ((...a: unknown[]) => unknown) & { permission?: Permission; statuses?: StoreStatus[] | null; role?: string; limitName?: string };
+type Handle = ((...a: unknown[]) => unknown) & { permission?: Permission | Permission[]; statuses?: StoreStatus[] | null; role?: string; limitName?: string };
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: { handle: Handle }[] }; handle: Handle & { stack?: Layer[] } };
 type RouteInfo = { key: string; handlers: Handle[]; names: string[] };
 
@@ -61,10 +61,7 @@ function sellerRouteProblems(a: Express): string[] {
 describe('route table (S1, S2)', () => {
   it('every /seller route except the named application route has requireAuth, loadStoreContext, requireStorePermission in that order', () => {
     const routes = routesOf(app).filter((r) => r.key.includes(' /seller'));
-    expect(routes.map((r) => r.key).sort()).toEqual([
-      'GET /seller/application', 'GET /seller/store', 'PATCH /seller/application', 'POST /seller/application',
-      'POST /seller/application/resubmit',
-    ]);
+    expect(routes.length).toBe(25); // every one is listed with its permission below
     expect(sellerRouteProblems(app)).toEqual([]);
     const create = routes.find((r) => r.key === 'POST /seller/application')!;
     expect(create.names.slice(0, 2)).toEqual(['requireAuth', 'requireVerifiedEmail']);
@@ -83,6 +80,8 @@ describe('route table (S1, S2)', () => {
   });
 
   it('each route uses the permission, statuses and rate limit the design gives it', () => {
+    const drafts = ['PENDING', 'REJECTED', 'APPROVED'];
+    const row = (permission: string | string[], statuses: string[] | null, limit = 'SELLER_WRITE') => ({ permission, statuses, limit });
     const table = Object.fromEntries(routesOf(app).filter((r) => r.key.includes(' /seller')).map((r) => {
       const guard = r.handlers.find((h) => h.permission);
       return [r.key, { permission: guard?.permission ?? null, statuses: guard?.statuses ?? null, limit: r.handlers.find((h) => h.limitName)?.limitName }];
@@ -93,12 +92,32 @@ describe('route table (S1, S2)', () => {
       'PATCH /seller/application': { permission: 'application.write', statuses: ['PENDING', 'REJECTED'], limit: 'SELLER_WRITE' },
       'POST /seller/application/resubmit': { permission: 'application.write', statuses: ['REJECTED'], limit: 'SELLER_APPLY' },
       'GET /seller/store': { permission: 'store.read', statuses: null, limit: 'SELLER_READ' },
+      'PATCH /seller/store': row('store.profile.write', drafts),
+      'GET /seller/products': row('store.read', null, 'SELLER_READ'),
+      'GET /seller/products/:productId': row('store.read', null, 'SELLER_READ'),
+      'POST /seller/products': row('products.write', drafts),
+      'PATCH /seller/products/:productId': row('products.write', drafts),
+      'POST /seller/products/:productId/submit': row('products.write', ['APPROVED']),
+      'POST /seller/products/:productId/withdraw': row('products.write', ['APPROVED']),
+      'POST /seller/products/:productId/restore': row('products.write', ['APPROVED']),
+      'POST /seller/products/:productId/archive': row('products.write', drafts),
+      'POST /seller/products/:productId/colors': row('products.write', drafts),
+      'PATCH /seller/products/:productId/colors/:colorId': row('products.write', drafts),
+      'DELETE /seller/products/:productId/colors/:colorId': row('products.write', drafts),
+      'POST /seller/products/:productId/sizes': row('products.write', drafts),
+      'PATCH /seller/products/:productId/sizes/:sizeId': row('products.write', drafts),
+      'DELETE /seller/products/:productId/sizes/:sizeId': row('products.write', drafts),
+      'POST /seller/products/:productId/images': row('products.write', drafts),
+      'PATCH /seller/products/:productId/images/:imageId': row('products.write', drafts),
+      'DELETE /seller/products/:productId/images/:imageId': row('products.write', drafts),
+      'POST /seller/products/:productId/variants': row('products.write', drafts),
+      'PATCH /seller/variants/:variantId': row(['products.write', 'prices.write'], drafts),
     });
   });
 
   it('admin routes: requireAuth, requireRole(ADMIN), requireAdminMfa first, in that order; writes then ADMIN_WRITE', () => {
     const routes = routesOf(adminApp).filter((r) => r.key.includes(' /admin'));
-    expect(routes.length).toBe(8);
+    expect(routes.length).toBe(13); // 8 for stores, 5 for products
     for (const r of routes) {
       expect(r.names.slice(0, 3), r.key).toEqual(['requireAuth', 'requireRole', 'requireAdminMfa']);
       expect(r.handlers[1].role, r.key).toBe('ADMIN');
@@ -255,7 +274,7 @@ describe('writes check again under a lock (5.1 rule 4)', () => {
     const first = seller.updateApplication(ctx, actor, { city: 'Yaba' }, { afterLock: async () => { locked(); await gate; } });
     await holding;
     const second = seller.updateApplication(ctx, actor, { state: 'Ogun' }, { afterLock: async () => { secondLocked = true; } });
-    await new Promise((r) => setTimeout(r, 300));
+    await waitUntilBlocked();
     const lockedTogether = secondLocked;
     release();
     const results = await Promise.allSettled([first, second]);
@@ -289,7 +308,7 @@ describe('writes check again under a lock (5.1 rule 4)', () => {
       .then(() => order.push('edit committed'));
     await holding;
     const reject = review.rejectSeller(a.sellerId, actor, { reason: 'Incomplete details' }).then(() => order.push('reject committed'));
-    await new Promise((r) => setTimeout(r, 300));
+    await waitUntilBlocked();
     expect(order).toEqual([]); // the reject is waiting for the store row
     release();
     await Promise.all([edit, reject]);
@@ -309,7 +328,7 @@ describe('writes check again under a lock (5.1 rule 4)', () => {
     let settled = false;
     const write = db.transaction((tx) => lockStoreForWrite(tx, { sellerId: a.sellerId, userId: a.user.id }, 'store.read', { statuses: ['APPROVED'] }))
       .catch((e) => e).finally(() => { settled = true; });
-    await new Promise((r) => setTimeout(r, 300));
+    await waitUntilBlocked();
     expect(settled).toBe(false); // waiting for the suspension's FOR UPDATE
     release();
     await suspend;

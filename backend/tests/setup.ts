@@ -26,3 +26,5 @@ process.env.ADMIN_API_ENABLED = 'false';
 process.env.ADMIN_MFA_DEV_BYPASS = 'false';
 process.env.SELLER_APPLICATIONS_ENABLED = 'false';
 process.env.SELLER_REG_NUMBER_REQUIRED = 'false';
+// Seller portal step 3: image hosts that exist only in tests (images are never loaded)
+process.env.IMAGE_HOST_ORIGINS = 'https://img.kova.test,https://media.kova.test:8443';

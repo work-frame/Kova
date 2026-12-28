@@ -24,6 +24,11 @@ const EnvSchema = z.object({
   SELLER_APPLICATIONS_ENABLED: z.enum(['true', 'false']).default('false'),
   /** D5: whether a registered business must give its CAC number for approval checklist item 2 (3.3) */
   SELLER_REG_NUMBER_REQUIRED: z.enum(['true', 'false']).default('false'),
+  /**
+   * Hosts that product images and store logos may come from (6.3a): comma-separated exact https origins. Only hosts
+   * KOVA controls, with no redirect, proxy or fetch-by-URL endpoint. Empty: every image write is refused with 503.
+   */
+  IMAGE_HOST_ORIGINS: z.string().default(''),
   PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().url(),
@@ -99,6 +104,24 @@ export function resolveDeployEnv(nodeEnv: Env['NODE_ENV'], deployEnv: Env['DEPLO
   return nodeEnv;
 }
 
+/**
+ * IMAGE_HOST_ORIGINS (seller portal 6.3a): comma-separated https origins. Every entry must already be a bare origin in
+ * its normal form (no path, query, fragment, user name, default port or capital letters). Throws on a bad entry.
+ */
+export function parseImageHostOrigins(raw: string): string[] {
+  return raw.split(',').map((e) => e.trim()).filter(Boolean).map((entry) => {
+    let url: URL;
+    try {
+      url = new URL(entry);
+    } catch {
+      throw new Error(`IMAGE_HOST_ORIGINS: "${entry}" is not a URL.`);
+    }
+    if (url.protocol !== 'https:') throw new Error(`IMAGE_HOST_ORIGINS: "${entry}" must start with https://.`);
+    if (url.origin !== entry) throw new Error(`IMAGE_HOST_ORIGINS: "${entry}" must be only the origin, for example ${url.origin}.`);
+    return entry;
+  });
+}
+
 /** Parse and check a set of environment variables. Pure: tests call it with their own values. */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const parsed = EnvSchema.safeParse(source);
@@ -106,6 +129,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
+  parseImageHostOrigins(parsed.data.IMAGE_HOST_ORIGINS); // throws on a bad entry, so the server does not start
   const deployEnv = resolveDeployEnv(parsed.data.NODE_ENV, parsed.data.DEPLOY_ENV);
   if (parsed.data.NODE_ENV === 'production') {
     if (parsed.data.JWT_ACCESS_SECRET.startsWith('change-me') || parsed.data.JWT_REFRESH_SECRET.startsWith('change-me')) {
@@ -126,6 +150,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
 }
 
 export const env = parseEnv(process.env);
+export const imageHostOrigins = parseImageHostOrigins(env.IMAGE_HOST_ORIGINS);
 export const isProd = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
 export const corsOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);

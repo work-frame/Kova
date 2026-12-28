@@ -133,11 +133,16 @@ describe('sellerLifecycleOperational and applications (6.1a)', () => {
     }
   });
 
-  it('real capabilities in step 2: seller review mounted, product review not yet, so applications stay closed', () => {
+  it('real capabilities from step 3: both review groups are mounted, so applications can open in development and test only', () => {
     const real: ReviewCapabilities = { admin: reviewCapabilitiesOf(createAdminRouter(dev, { regNumberRequired: false })), operator: null };
-    expect(real.admin).toEqual({ sellerReview: true, productReview: false });
-    expect(sellerLifecycleOperational(dev, real)).toBe(false);
-    // so a development server with every switch on still refuses to start with applications open
-    expect(() => createApp({ config: { ...dev, SELLER_APPLICATIONS_ENABLED: 'true' } })).toThrow(/SELLER_APPLICATIONS_ENABLED=true is refused/);
+    expect(real.admin).toEqual({ sellerReview: true, productReview: true });
+    expect(sellerLifecycleOperational(dev, real)).toBe(true);
+    expect(() => createApp({ config: { ...dev, SELLER_APPLICATIONS_ENABLED: 'true' } })).not.toThrow();
+    // Staging and production still refuse, with or without the admin API (6.6a: no admin can pass until MFA exists)
+    for (const DEPLOY_ENV of ['staging', 'production'] as const) for (const ADMIN_API_ENABLED of ['true', 'false'] as const) {
+      const live = { ...base, NODE_ENV: 'production' as const, DEPLOY_ENV, ADMIN_API_ENABLED, SELLER_APPLICATIONS_ENABLED: 'true' as const };
+      expect(sellerLifecycleOperational(live, real), `${DEPLOY_ENV} ${ADMIN_API_ENABLED}`).toBe(false);
+      expect(() => createApp({ config: live })).toThrow(/Refusing to start/);
+    }
   });
 });

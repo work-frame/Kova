@@ -1,7 +1,7 @@
 /** Postgres error helpers (codes: https://www.postgresql.org/docs/current/errcodes-appendix.html) */
 type PgError = { code?: string; constraint?: string; cause?: unknown };
 
-function pgCode(err: unknown): PgError | undefined {
+export function pgCode(err: unknown): PgError | undefined {
   // drizzle wraps driver errors; the pg error sits on .cause
   const e = err as PgError | undefined;
   if (e?.code) return e;

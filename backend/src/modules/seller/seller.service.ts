@@ -3,12 +3,15 @@ import { db, type Tx } from '../../db/client.js';
 import * as s from '../../db/schema.js';
 import { auditTx, type AuditActor } from '../../shared/audit.js';
 import { AppError } from '../../shared/errors.js';
+import { withTxRetry } from '../../shared/txRetry.js';
 import type { Role } from '../auth/jwt.js';
 import { generatedSkuPrefixes, isReservedStoreName, isUsableSkuPrefix, slugify } from './names.js';
 import { APPLICATION_EDIT_STATUSES } from './permissions.js';
+import { assertImageUrl } from './image-url.js';
+import type { UpdateStoreBody } from './products.schemas.js';
 import { STORE_QUOTAS } from './quotas.js';
 import type { CreateApplicationBody, UpdateApplicationBody } from './seller.schemas.js';
-import { adminNotAllowed, findMembership, lockStoreForWrite, noStore, type StoreContext } from './store-context.js';
+import { adminNotAllowed, findMembership, lockStoreForWrite, noStore, PROFILE_EDIT_STATUSES, type StoreContext } from './store-context.js';
 
 /** Most applications and resubmissions a store can make before an admin reopen (3.1) */
 export const MAX_RESUBMISSIONS = 3;
@@ -70,13 +73,16 @@ export type ApplicationHooks = {
   afterPrefixChosen?: (prefix: string, attempt: number) => Promise<void>;
   /** Tests only: runs after every write of the transaction, before commit (a throw rolls everything back) */
   beforeCommit?: () => Promise<void>;
+  /** Tests only: transaction attempts for deadlocks and lock timeouts */
+  attempts?: number;
 };
 
 /**
  * POST /seller/application (6.1, 5.4, 7.4). Checks, in this order: not an ADMIN account (D8), not already a member,
  * applications open. Then one transaction: the store (PENDING), its OWNER member, its quota guard row, the audit row
  * and the email, store first (5.3a). A generated SKU prefix taken by a parallel application is retried in a new
- * transaction, at most 5 attempts; a seller-suggested prefix is never retried.
+ * transaction, at most 5 attempts; a seller-suggested prefix is never retried. Inside each of those rounds, withTxRetry
+ * repeats the transaction for a deadlock or lock timeout.
  */
 export async function createApplication(
   applicant: ApplicantContext,
@@ -91,7 +97,7 @@ export async function createApplication(
 
   for (let attempt = 1; attempt <= SKU_PREFIX_ATTEMPTS; attempt++) {
     try {
-      const sellerId = await db.transaction(async (tx) => {
+      const sellerId = await withTxRetry(async (tx) => {
         const slug = await checkStoreName(tx, body.storeName, null);
         let prefix: string;
         if (body.skuPrefix) {
@@ -127,7 +133,7 @@ export async function createApplication(
         await enqueueSellerEmail(tx, 'seller.application_received', store.id, { resubmission: 0 });
         await hooks.beforeCommit?.();
         return store.id;
-      });
+      }, { label: 'seller.apply', attempts: hooks.attempts });
       return getApplication({ sellerId, userId: applicant.userId });
     } catch (e) {
       const pg = pgError(e);
@@ -179,6 +185,8 @@ export type WriteHooks = {
   afterLock?: () => Promise<void>;
   /** Tests only: runs after every write of the transaction, before commit (a throw rolls everything back) */
   beforeCommit?: () => Promise<void>;
+  /** Tests only: transaction attempts (1 = no retry, so a wrong lock is not hidden) */
+  attempts?: number;
 };
 
 const fieldColumns = {
@@ -191,7 +199,7 @@ const fieldColumns = {
  * is never copied into audit rows (9.1). An edit that changes nothing writes nothing.
  */
 export async function updateApplication(store: StoreContext, actor: AuditActor, body: UpdateApplicationBody, hooks: WriteHooks = {}) {
-  await db.transaction(async (tx) => {
+  await withTxRetry(async (tx) => {
     // FOR UPDATE, because this transaction updates the store row. Two edits holding FOR SHARE would deadlock on the update.
     await lockStoreForWrite(tx, store, 'application.write', { statuses: APPLICATION_EDIT_STATUSES, storeLock: 'update' });
     await hooks.afterLock?.();
@@ -215,7 +223,7 @@ export async function updateApplication(store: StoreContext, actor: AuditActor, 
     }
     await auditTx(tx, 'seller_application_updated', { ...actor, sellerId: store.sellerId, meta: { fields: changed } });
     await hooks.beforeCommit?.();
-  });
+  }, { label: 'seller.application.update', attempts: hooks.attempts });
   return getApplication(store);
 }
 
@@ -225,7 +233,7 @@ export async function updateApplication(store: StoreContext, actor: AuditActor, 
  */
 export async function resubmitApplication(store: StoreContext, actor: AuditActor, open: boolean, hooks: WriteHooks = {}) {
   if (!open) throw applicationsClosed();
-  await db.transaction(async (tx) => {
+  await withTxRetry(async (tx) => {
     await lockStoreForWrite(tx, store, 'application.write', { statuses: ['REJECTED'], storeLock: 'update' });
     await hooks.afterLock?.();
     const { rows } = await tx.execute<{ resubmissions: number }>(sql`SELECT resubmissions FROM sellers WHERE id = ${store.sellerId}`);
@@ -240,7 +248,7 @@ export async function resubmitApplication(store: StoreContext, actor: AuditActor
     await auditTx(tx, 'seller_resubmitted', { ...actor, sellerId: store.sellerId, meta: { resubmission: used + 1 } });
     await enqueueSellerEmail(tx, 'seller.application_received', store.sellerId, { resubmission: used + 1 });
     await hooks.beforeCommit?.();
-  });
+  }, { label: 'seller.application.resubmit', attempts: hooks.attempts });
   return getApplication(store);
 }
 
@@ -262,4 +270,29 @@ export async function getStore(store: StoreContext) {
     products: { used: products, limit: STORE_QUOTAS.products },
     membersAndInvitations: { used: members, limit: STORE_QUOTAS.membersAndInvitations },
   } };
+}
+
+/**
+ * PATCH /seller/store (6.1): description, logo, contact email and phone, for OWNER and MANAGER, in PENDING, REJECTED
+ * and APPROVED stores. The store row is locked FOR UPDATE first, because this transaction updates it. The audit row
+ * lists field names only (9.1). An edit that changes nothing writes nothing.
+ */
+export async function updateStore(
+  store: StoreContext, actor: AuditActor, body: UpdateStoreBody, imageOrigins: readonly string[], hooks: WriteHooks = {},
+) {
+  if (body.logoUrl) assertImageUrl(body.logoUrl, imageOrigins, 'logoUrl');
+  const fresh = await withTxRetry(async (tx) => {
+    const locked = await lockStoreForWrite(tx, store, 'store.profile.write', { statuses: PROFILE_EDIT_STATUSES, storeLock: 'update' });
+    await hooks.afterLock?.();
+    const [current] = await tx.select().from(s.sellers).where(sql`${s.sellers.id} = ${store.sellerId}`);
+    const fields = (['description', 'logoUrl', 'contactEmail', 'contactPhone'] as const)
+      .filter((f) => body[f] !== undefined && body[f] !== current[f]);
+    if (!fields.length) return locked;
+    await tx.update(s.sellers).set({ ...Object.fromEntries(fields.map((f) => [f, body[f]])), updatedAt: sql`clock_timestamp()` })
+      .where(sql`${s.sellers.id} = ${store.sellerId}`);
+    await auditTx(tx, 'seller_profile_updated', { ...actor, sellerId: store.sellerId, meta: { fields } });
+    await hooks.beforeCommit?.();
+    return locked;
+  }, { label: 'seller.store.update', attempts: hooks.attempts });
+  return getStore(fresh);
 }

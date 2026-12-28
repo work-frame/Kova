@@ -4,6 +4,7 @@ import { db, type Tx } from '../../db/client.js';
 import * as s from '../../db/schema.js';
 import { auditTx, type AuditActor, type AuditType } from '../../shared/audit.js';
 import { AppError } from '../../shared/errors.js';
+import { withTxRetry } from '../../shared/txRetry.js';
 import { normalizeCacNumber } from '../seller/names.js';
 import type { StoreStatus } from '../seller/permissions.js';
 import { CHECKLIST_ITEMS } from '../seller/seller.schemas.js';
@@ -36,6 +37,8 @@ export type ReviewHooks = {
   afterLock?: () => Promise<void>;
   /** Tests only: runs after the update, audit row and email, before commit (a throw rolls everything back) */
   beforeCommit?: () => Promise<void>;
+  /** Tests only: transaction attempts (1 = no retry) */
+  attempts?: number;
 };
 
 export type ReviewSettings = { regNumberRequired: boolean };
@@ -50,7 +53,7 @@ async function transition(
     email?: { type: SellerEmailType; payload?: Record<string, unknown> };
   }>,
 ) {
-  await db.transaction(async (tx) => {
+  await withTxRetry(async (tx) => {
     const store = await lockStore(tx, sellerId);
     await hooks.afterLock?.();
     const r = await step(tx, store);
@@ -58,7 +61,7 @@ async function transition(
     await auditTx(tx, r.audit, { ...actor, sellerId, meta: { from: store.status, ...r.meta } });
     if (r.email) await enqueueSellerEmail(tx, r.email.type, sellerId, r.email.payload);
     await hooks.beforeCommit?.();
-  });
+  }, { label: 'admin.seller.review', attempts: hooks.attempts });
   return getSeller(sellerId);
 }
 

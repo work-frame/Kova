@@ -21,7 +21,7 @@ approved step 3 plan. The buyer routes (catalogue, bag, checkout) stay in naira.
 | `PATCH /seller/application` | `application.write` | PENDING or REJECTED only |
 | `POST /seller/application/resubmit` | `application.write`, applications open (6.1a) | REJECTED → PENDING, max 3. Locks the store row `FOR UPDATE` (a status change), so the resubmission count cannot be passed by parallel requests |
 | `GET /seller/store` | `store.read` | Profile, status, commission rate, SKU prefix, quotas used |
-| `PATCH /seller/store` | `store.profile.write` | Description, logo (URL rule in 6.3a), contact email and phone. Store name, slug and SKU prefix locked after approval |
+| `PATCH /seller/store` | `store.profile.write` | Description, logo (URL rule in 6.3a), contact email and phone, `lowStockThreshold` (0 to 1,000, default 3; step 4, Q1-A). Store name, slug and SKU prefix locked after approval |
 | `POST /seller/store/close` | `store.close`, recent sign-in (D10, 6.8) | D3 |
 | `GET /seller/summary` | `store.read` | Counts: products by status, low-stock variants, store orders by status |
 
@@ -446,9 +446,9 @@ entries stop startup.
 
 | Method and path | Permission | Notes |
 |---|---|---|
-| `GET /seller/inventory` | `store.read` | Every variant: stock, held now, available, low-stock flag (available ≤ store threshold, default 3) |
-| `POST /seller/variants/:variantId/stock-adjustments` | `inventory.adjust` | Body: `delta` (non-zero integer), `reason` (RESTOCK, RETURNED, DAMAGED, CORRECTION; the direction must match section 7.3a, else 422 `ADJUSTMENT_DIRECTION_INVALID`), `note` (required for CORRECTION and DAMAGED), optional `expectedStock`. OPENING and SALE are refused here (422): only the system writes them. Section 7.3 |
-| `GET /seller/variants/:variantId/stock-movements` | `store.read` | The ledger for one variant |
+| `GET /seller/inventory` | `store.read` | Every variant: stock, held now, available, low-stock flag (available ≤ store threshold, default 3), product name and status, SKU, colour, size, on or off. Filters `search` (product name or SKU), `status`, `lowStock=true`. Archived products only with `status=ARCHIVED`. Sorted by product name, SKU, id |
+| `POST /seller/variants/:variantId/stock-adjustments` | `inventory.adjust` | Body: `delta` (non-zero integer), `reason` (RESTOCK, RETURNED, DAMAGED, CORRECTION; the direction must match section 7.3a, else 422 `ADJUSTMENT_DIRECTION_INVALID`), `note` (required for CORRECTION and DAMAGED), optional `expectedStock`. OPENING and SALE are refused here (422): only the system writes them. **Header `Idempotency-Key` (UUID) required** (amendment M3): missing or malformed is 422 `IDEMPOTENCY_KEY_REQUIRED`; the same id for anything different is 422 `IDEMPOTENCY_KEY_REUSED`. Answers 201 with the new numbers and the ledger line; a repeat of a request that succeeded answers 200 with the original line, today's numbers and `repeated: true`. Limit `SELLER_STOCK`. Section 7.3 |
+| `GET /seller/variants/:variantId/stock-movements` | `store.read` | The ledger for one variant, highest `movement_no` first. A person's name only, never an email or user id |
 
 ### 6.5 Store orders
 

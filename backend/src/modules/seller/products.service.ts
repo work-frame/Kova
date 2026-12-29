@@ -34,25 +34,33 @@ const CLASHES: Record<string, () => AppError> = {
   product_variants_combo_uq: () => new AppError(409, 'VARIANT_EXISTS', 'This product already has a variant with this colour and size.'),
   product_colors_product_code_idx: () => new AppError(409, 'COLOR_CODE_TAKEN', 'This product already has a colour with this code.', { code: 'Already used.' }),
   product_sizes_product_code_idx: () => new AppError(409, 'SIZE_CODE_TAKEN', 'This product already has a size with this code.', { code: 'Already used.' }),
+  // One Idempotency-Key on two variants at once: they share no variant lock, so the index decides (step 4)
+  inventory_movements_seller_request_idx: () => requestIdReused(),
 };
+
+/** One fixed sentence: it says nothing about the request that used the key first */
+export const requestIdReused = () =>
+  new AppError(422, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used for a different request. Use a new key.');
 
 export type LockedProduct = { tx: Tx; product: ProductRow; store: StoreContext };
 
 /**
  * One write on one product: store FOR SHARE, member FOR SHARE, product FOR UPDATE (lock order 6, 6b, 7), then role,
  * store status and product status again under those locks. `guard` also takes the store's quota guard (6c), which the
- * product limit needs. Runs in withTxRetry; a unique clash becomes a clear 409 after the full rollback.
+ * product limit needs. A stock change does not touch the product row, so it takes that lock FOR SHARE (`productLock`)
+ * and checkouts of the same product do not wait for it. Runs in withTxRetry; a unique clash becomes a clear error after
+ * the full rollback.
  */
 export async function productWrite<T>(
   ctx: StoreContext, productId: string, op: ProductOp, hooks: WriteHooks,
   fn: (locked: LockedProduct) => Promise<T>,
-  opts: { permission?: readonly Permission[]; guard?: boolean } = {},
+  opts: { permission?: readonly Permission[]; guard?: boolean; productLock?: 'share' | 'update' } = {},
 ): Promise<T> {
   try {
     return await withTxRetry(async (tx) => {
       const store = await lockStoreForWrite(tx, ctx, opts.permission ?? ['products.write'], { statuses: PROFILE_EDIT_STATUSES });
       if (opts.guard) await lockQuotaGuard(tx, ctx.sellerId);
-      const { status } = await findStoreProduct(tx, ctx.sellerId, productId, 'update');
+      const { status } = await findStoreProduct(tx, ctx.sellerId, productId, opts.productLock ?? 'update');
       assertProductOp(op, status, store.status);
       await hooks.afterLock?.();
       const [product] = await tx.select().from(s.products).where(sql`${s.products.id} = ${productId}`);

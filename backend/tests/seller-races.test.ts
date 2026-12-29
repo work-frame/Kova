@@ -2,7 +2,6 @@
  * Competing operations (plan 6.6). Each pair runs in a fixed order: the second really waits for the first (PostgreSQL
  * says so), and retries are off, so a wrong lock shows up as a deadlock instead of being repaired by a retry.
  */
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { db, pool } from '../src/db/client.js';
@@ -20,7 +19,7 @@ import { createOutboxWorker } from '../src/modules/outbox/worker.js';
 import { makeRates } from './fixtures.js';
 import { app, closeConnections, resetDatabase } from './helpers.js';
 import {
-  adminUser, api, applicant, auditRows, customer, IMG, inOrder, member, productIn, productRow, settle, shop, short, storeRow, variantRow, waitUntilBlocked,
+  adminUser, api, applicant, auditRows, buyerWith, IMG, inOrder, member, productIn, productRow, settle, shop, short, storeRow, variantRow, waitUntilBlocked,
 } from './seller-helpers.js';
 
 afterAll(closeConnections);
@@ -31,18 +30,6 @@ const actor = { userId: null };
 const ctxOf = async (userId: string) => (await findMembership(userId)) as StoreContext;
 const draft = (categoryId: string, name: string, sku: string | null = null) =>
   ({ categoryId, name, sku, subtitle: '', description: '', materials: [], careInstructions: [], specifications: [] });
-
-async function buyerWith(variantId: string, quantity = 1) {
-  const b = await customer();
-  const address = await request(app).post('/api/v1/account/addresses').set(b.h).send({ label: 'Home', firstName: 'Ada', lastName: 'Obi', addressLine1: '1 Allen Avenue', city: 'Ikeja', state: 'Lagos', country: 'Nigeria', phone: '+234 803 000 0000' });
-  if (address.status !== 201) throw new Error(JSON.stringify(address.body));
-  const add = await request(app).post('/api/v1/bag/items').set(b.h).send({ variantId, quantity });
-  if (add.status !== 201) throw new Error(JSON.stringify(add.body));
-  const total = async () => (await request(app).get('/api/v1/bag').set(b.h)).body.data.summary.total as number;
-  const checkout = (expectedTotal: number) => request(app).post('/api/v1/checkout').set(b.h).set('Idempotency-Key', randomUUID())
-    .send({ addressId: address.body.data.id, expectedTotal }).then((r) => r);
-  return { ...b, total, checkout };
-}
 
 describe('prices against checkout', () => {
   const setup = async () => {

@@ -57,6 +57,13 @@
       "when": 1797682284525,
       "tag": "0007_outbox_skipped",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798565807513,
+      "tag": "0008_inventory",
+      "breakpoints": true
     }
   ]
 }

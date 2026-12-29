@@ -127,6 +127,15 @@ The owner approved revision 13 and accepted **every recommendation below, D1 to 
 | M1-B | On a live product, colours, sizes and new variants are allowed; a new variant starts switched off | 3.4 |
 | M2-A | DRAFT and REJECTED products can be archived | 3.4 |
 
+The owner's step 4 decisions (2026-12-29):
+
+| # | Decision | Where |
+|---|---|---|
+| Q1-A | Low-stock number per store: `sellers.low_stock_threshold`, default 3, 0 to 1,000 | 6.1, 6.4 |
+| Q2-A | Stock can be adjusted while a product waits for review (APPROVED stores) | 3.4 |
+| Q3-C, amendment M3 | Every adjustment carries an `Idempotency-Key`, kept in the ledger for ever | 4.1, 6.4, 7.3 |
+| Q4-B | Ledger lines are numbered per variant by the database; the number is the order | 4.1, 6.4 |
+
 ### Decisions for the owner (the options as they were presented)
 
 | # | Question | Recommendation |

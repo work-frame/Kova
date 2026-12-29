@@ -52,6 +52,9 @@ short.
 | Ship and mark delivered | n/a | n/a | yes | yes (D2) | n/a |
 | Manage members | yes | yes | yes | no | no |
 
+"Drafts" in this table means products in DRAFT or REJECTED: the seller's own work, not for sale. An ARCHIVED product
+is read only.
+
 The status is read once by the request guard and again **under a lock inside every write transaction**
 (section 8), so a suspension that commits while a request is in flight still stops the write.
 
@@ -97,7 +100,7 @@ asks whether the CAC number is required for registered businesses now.
 |---|---|
 | New draft | Needs a category and a name. Subtitle and description may be empty in DRAFT and REJECTED only (Q2) |
 | Submit needs | Category, name, subtitle, description, at least 1 image, at least 1 active variant with price and SKU. Store APPROVED. Admin approve runs the same checks again under the locks and also needs the store APPROVED (Q9) |
-| Edits while PENDING_REVIEW | Not allowed (withdraw to DRAFT first). The admin reviews what was submitted |
+| Edits while PENDING_REVIEW | Not allowed (withdraw to DRAFT first). The admin reviews what was submitted. Stock is the one exception (step 4, Q2-A): it can be adjusted in an APPROVED store, because it is not something the review looks at |
 | Edits while ACTIVE | Price, compare-at price, stock and variant on/off apply at once. Content edits: D4. The product keeps at least 1 image and a non-empty subtitle and description, else 422 `ACTIVE_PRODUCT_INCOMPLETE` (Q17) |
 | New variants, colours and sizes while ACTIVE | Allowed (amendment M1-B). A new variant always starts switched off; `isActive: true` is refused with 422 `VARIANT_STARTS_INACTIVE`. The seller then switches it on with `PATCH /seller/variants/:variantId` |
 | SKUs | Model and variant SKUs can change in DRAFT and REJECTED only (Q7b-A) |

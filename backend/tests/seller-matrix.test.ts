@@ -26,6 +26,7 @@ const DRAFTS: Status[] = ['PENDING', 'REJECTED', 'APPROVED'];
 const LIVE: Status[] = ['APPROVED'];
 const EDITORS: Role[] = ['OWNER', 'MANAGER'];
 const OWNER: Role[] = ['OWNER'];
+const EVERYONE: Role[] = ['OWNER', 'MANAGER', 'STAFF'];
 
 type Row = { route: string; roles: Role[]; stores: Status[]; product?: string; ok: number; body?: (f: Fixture) => object };
 let seq = 0;
@@ -60,13 +61,16 @@ const SELLER: Row[] = [
       { route: 'PATCH /seller/variants/:variantId', ...same, ok: 200, body: () => ({ isActive: false }) },
     ];
   }),
+  // The only write STAFF can make so far
+  ...([['DRAFT', DRAFTS], ['REJECTED', DRAFTS], ['PENDING_REVIEW', LIVE], ['ACTIVE', LIVE]] as const).map(([product, stores]): Row => (
+    { route: 'POST /seller/variants/:variantId/stock-adjustments', roles: EVERYONE, stores, product, ok: 201, body: () => ({ delta: 1, reason: 'RESTOCK' }) })),
 ];
 
 const fill = (route: string, f: Fixture) => route.split(' ')[1]
   .replace(':productId', f.id).replace(':colorId', f.spareColorId).replace(':sizeId', f.spareSizeId).replace(':imageId', f.imageId).replace(':variantId', f.variantId);
 function send(route: string, f: Fixture, h: Record<string, string>, body?: object) {
   const method = route.split(' ')[0].toLowerCase() as 'post' | 'patch' | 'delete';
-  const r = api()[method](`/api/v1${fill(route, f)}`).set(h);
+  const r = api()[method](`/api/v1${fill(route, f)}`).set(h).set('Idempotency-Key', randomUUID());
   return body ? r.send(body) : r;
 }
 
@@ -85,6 +89,7 @@ describe('coverage', () => {
     expect(PERMISSIONS['prices.write']).toEqual(EDITORS);
     expect(PERMISSIONS['store.profile.write']).toEqual(EDITORS);
     expect(PERMISSIONS['application.write']).toEqual(OWNER);
+    expect(PERMISSIONS['inventory.adjust']).toEqual(EVERYONE);
   });
 });
 

@@ -4,9 +4,13 @@ import { applicationsOpen, type PolicyConfig, type ReviewCapabilities } from '..
 import { authOf, requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
 import { clientIp, limit } from '../../middleware/rateLimit.js';
 import type { AuditActor } from '../../shared/audit.js';
+import { AppError } from '../../shared/errors.js';
 import { ok, validate } from '../../shared/http.js';
+import { idempotencyKeyHeader } from '../orders/orders.schemas.js';
 import { APPLICATION_EDIT_STATUSES } from './permissions.js';
 import * as parts from './catalog-parts.service.js';
+import { listInventoryQuery, listMovementsQuery, stockAdjustmentBody } from './inventory.schemas.js';
+import * as inventory from './inventory.service.js';
 import {
   createColorBody, createImageBody, createProductBody, createSizeBody, createVariantBody, listSellerProductsQuery, updateColorBody,
   updateImageBody, updateProductBody, updateSizeBody, updateStoreBody, updateVariantBody,
@@ -135,9 +139,24 @@ export function createSellerRouter(config: PolicyConfig, capabilities: ReviewCap
   });
   // The body decides which permission applies: at least one of them here, then every field sent in the service
   r.patch('/seller/variants/:variantId', requireAuth, loadStoreContext, requireStorePermission(['products.write', 'prices.write'], PROFILE_EDIT_STATUSES),
-    limit('SELLER_WRITE'), loadStoreVariant, validate({ body: updateVariantBody }), async (req, res) => {
+    limit('SELLER_WRITE'), loadStoreVariant('edit'), validate({ body: updateVariantBody }), async (req, res) => {
       ok(res, await variants.updateVariant(storeOf(res), productOf(res).id, req.params.variantId as string, actorOf(req, res), res.locals.body));
     });
+
+  // ---- Inventory (6.4) ----
+  r.get('/seller/inventory', ...read, validate({ query: listInventoryQuery }), async (_req, res) => {
+    ok(res, await inventory.listInventory(storeOf(res).sellerId, res.locals.query));
+  });
+  r.post('/seller/variants/:variantId/stock-adjustments', requireAuth, loadStoreContext, requireStorePermission('inventory.adjust', PROFILE_EDIT_STATUSES),
+    limit('SELLER_STOCK'), loadStoreVariant('stock'), validate({ body: stockAdjustmentBody }), async (req, res) => {
+      const key = idempotencyKeyHeader.safeParse(req.get('Idempotency-Key'));
+      if (!key.success) throw new AppError(422, 'IDEMPOTENCY_KEY_REQUIRED', 'Send an Idempotency-Key header with a UUID for each stock change.');
+      const result = await inventory.adjustStock(storeOf(res), productOf(res).id, req.params.variantId as string, actorOf(req, res), key.data, res.locals.body);
+      ok(res, result, result.repeated ? 200 : 201);
+    });
+  r.get('/seller/variants/:variantId/stock-movements', ...read, loadStoreVariant(null), validate({ query: listMovementsQuery }), async (req, res) => {
+    ok(res, await inventory.listMovements(storeOf(res).sellerId, req.params.variantId as string, res.locals.query));
+  });
 
   return r;
 }

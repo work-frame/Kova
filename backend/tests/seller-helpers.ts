@@ -1,4 +1,5 @@
 /** Shared setup for the seller portal tests (applications, store guard, products, admin review). */
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { db, pool } from '../src/db/client.js';
 import { sellerMembers } from '../src/db/schema.js';
@@ -7,7 +8,7 @@ import { createApp } from '../src/app.js';
 import type { PolicyConfig, ReviewCapabilities } from '../src/config/sellerPolicy.js';
 import { backgroundWork } from '../src/shared/background.js';
 import { makeCategory, makeProduct } from './fixtures.js';
-import { authed, login, makeUser } from './helpers.js';
+import { app as mainApp, authed, login, makeUser } from './helpers.js';
 
 export const BOTH_REVIEW_PATHS: ReviewCapabilities = { admin: { sellerReview: true, productReview: true }, operator: null };
 
@@ -215,3 +216,16 @@ export async function inOrder(first: (h: Hooks) => Promise<unknown>, second: (h:
   return [r1, await p2];
 }
 export const short = (o: Outcome) => (o.ok ? 'ok' : `${o.status ?? ''} ${o.code ?? String(o.error)}`.trim());
+
+/** A signed-in buyer with an address and one line in the bag, ready to check out */
+export async function buyerWith(variantId: string, quantity = 1) {
+  const b = await customer();
+  const address = await request(mainApp).post('/api/v1/account/addresses').set(b.h).send({ label: 'Home', firstName: 'Ada', lastName: 'Obi', addressLine1: '1 Allen Avenue', city: 'Ikeja', state: 'Lagos', country: 'Nigeria', phone: '+234 803 000 0000' });
+  if (address.status !== 201) throw new Error(JSON.stringify(address.body));
+  const add = await request(mainApp).post('/api/v1/bag/items').set(b.h).send({ variantId, quantity });
+  if (add.status !== 201) throw new Error(JSON.stringify(add.body));
+  const total = async () => (await request(mainApp).get('/api/v1/bag').set(b.h)).body.data.summary.total as number;
+  const checkout = (expectedTotal: number) => request(mainApp).post('/api/v1/checkout').set(b.h).set('Idempotency-Key', randomUUID())
+    .send({ addressId: address.body.data.id, expectedTotal }).then((r) => r);
+  return { ...b, total, checkout };
+}

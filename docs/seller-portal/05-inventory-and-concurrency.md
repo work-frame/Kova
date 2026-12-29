@@ -48,13 +48,18 @@ Adjustment transaction:
 
 1. Lock the store `FOR SHARE`, the member row `FOR SHARE`, the product `FOR SHARE`, then the variant `FOR UPDATE`
    (global lock order, section 8).
+   Then look for the request id (`Idempotency-Key`, amendment M3) in this store's ledger. Found with the same variant,
+   change, reason, note and person: answer from that line and write nothing. Found with anything different: 422
+   `IDEMPOTENCY_KEY_REUSED`. The same id on two variants at once shares no variant lock; there the unique index
+   decides, and its error becomes the same 422 after the full rollback. A refused request keeps nothing.
 2. If `expectedStock` was sent and differs from the locked `stock`, refuse with 409 `STOCK_CHANGED` and the
-   current figures. This stops two staff members overwriting each other's counts.
+   current figures. It is optional. When it is sent, a change based on an old count is refused. It does not catch
+   duplicates; the request id does that.
 3. `held = sum of ACTIVE holds with expires_at > clock_timestamp()`, read **after** the variant lock. Every
    checkout also locks the variant, so this count includes every committed hold and no new one can appear until
    the adjustment commits.
 4. `new_stock = stock + delta`. Refuse with 409 `STOCK_BELOW_HELD` (with `held`) if `new_stock < held`, or 422 if
-   it falls outside 0 to 100,000.
+   it falls outside 0 to 100,000. Held is never below 0, so a result below 0 is always the 409.
 5. Update `stock`, insert the `inventory_movements` row with `stock_after = new_stock`, write the audit row, and
    commit.
 

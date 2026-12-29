@@ -9,7 +9,7 @@ import { STORE_QUOTAS } from './quotas.js';
  * status, reviewNote, badge, editorialNote, isFeatured, stock, slug, minPriceKobo or any time (5.1 rule 6, Q7a).
  */
 /** One line of text: no line breaks or other control characters (names also go into email subjects) */
-const line = z.string().trim().regex(/^\P{Cc}*$/u, 'Use plain text on one line.');
+export const line = z.string().trim().regex(/^\P{Cc}*$/u, 'Use plain text on one line.');
 /** Longer text: line breaks and tabs are fine, other control characters are not (PostgreSQL cannot store NUL) */
 const paragraph = z.string().trim().regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]*$/, 'Remove the unusual control characters.');
 const sku = z.string().trim().toUpperCase().max(64, 'A SKU is at most 64 characters.')
@@ -99,12 +99,13 @@ export const updateStoreBody = z.strictObject({
   logoUrl: imageFields.url.nullable(),
   contactEmail: z.email('Enter a valid email address.').trim().toLowerCase().max(254),
   contactPhone: addressFields.phone,
+  lowStockThreshold: z.number('Enter a whole number.').int('Enter a whole number.').min(0).max(1_000),
 }).partial().refine(...notEmpty);
 export type UpdateStoreBody = z.infer<typeof updateStoreBody>;
 
-const page = z.coerce.number().int().min(1).max(10_000).default(1);
-const pageSize = z.coerce.number().int().min(1).max(50).default(20);
-const productStatus = z.enum(['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'REJECTED', 'ARCHIVED']);
+export const page = z.coerce.number().int().min(1).max(10_000).default(1);
+export const pageSize = z.coerce.number().int().min(1).max(50).default(20);
+export const productStatus = z.enum(['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'REJECTED', 'ARCHIVED']);
 export const listSellerProductsQuery = z.object({ status: productStatus.optional(), search: line.min(1).max(100).optional(), page, pageSize });
 export type ListSellerProductsQuery = z.infer<typeof listSellerProductsQuery>;
 export const adminProductsQuery = z.object({ status: productStatus.default('PENDING_REVIEW'), page, pageSize });

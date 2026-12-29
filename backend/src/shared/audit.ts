@@ -16,7 +16,9 @@ export type AuditType =
   | 'seller_profile_updated'
   | 'product_created' | 'product_updated' | 'product_submitted' | 'product_withdrawn' | 'product_approved'
   | 'product_rejected' | 'product_taken_down' | 'product_archived' | 'product_restored'
-  | 'variant_created' | 'variant_price_changed' | 'variant_toggled' | 'variant_sku_changed';
+  | 'variant_created' | 'variant_price_changed' | 'variant_toggled' | 'variant_sku_changed'
+  // step 4: inventory
+  | 'stock_adjusted';
 
 /** Who did it and from where, for audit rows written by request handlers */
 export type AuditActor = { userId: string | null; ip?: string; userAgent?: string };

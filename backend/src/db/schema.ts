@@ -234,6 +234,8 @@ export const sellers = pgTable(
     /** Reason for the latest reject, suspend or close */
     statusReason: text('status_reason'),
     resubmissions: integer('resubmissions').notNull().default(0),
+    /** A variant with this many units available, or fewer, is low on stock (step 4, Q1) */
+    lowStockThreshold: integer('low_stock_threshold').notNull().default(3),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -242,6 +244,7 @@ export const sellers = pgTable(
     check('sellers_commission_range', sql`${t.commissionBps} BETWEEN 0 AND 10000`),
     check('sellers_sku_prefix_format', sql`${t.skuPrefix} ~ '^[A-Z0-9]{2,6}$'`),
     check('sellers_resubmissions_range', sql`${t.resubmissions} BETWEEN 0 AND 3`),
+    check('sellers_low_stock_threshold_range', sql`${t.lowStockThreshold} BETWEEN 0 AND 1000`),
   ],
 );
 
@@ -472,9 +475,16 @@ export const inventoryMovements = pgTable(
     actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'restrict' }),
     /** SALE rows only */
     orderId: uuid('order_id').references((): AnyPgColumn => orders.id, { onDelete: 'restrict' }),
+    /** 1, 2, 3 for each variant: the order of the ledger. Always set by a trigger (migration 0008); a sent value is replaced. */
+    movementNo: integer('movement_no').notNull().default(1),
+    /** The Idempotency-Key of a stock adjustment, kept for ever. Null for system rows. */
+    requestId: uuid('request_id'),
+    /** For people to read. Never used for ordering. */
     createdAt: createdAt(),
   },
   (t) => [
+    uniqueIndex('inventory_movements_variant_no_idx').on(t.variantId, t.movementNo),
+    uniqueIndex('inventory_movements_seller_request_idx').on(t.sellerId, t.requestId),
     index('inventory_movements_variant_created_idx').on(t.variantId, t.createdAt),
     index('inventory_movements_seller_created_idx').on(t.sellerId, t.createdAt),
     check('inventory_movements_delta_nonzero', sql`${t.delta} <> 0`),

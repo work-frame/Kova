@@ -61,7 +61,7 @@ function sellerRouteProblems(a: Express): string[] {
 describe('route table (S1, S2)', () => {
   it('every /seller route except the named application route has requireAuth, loadStoreContext, requireStorePermission in that order', () => {
     const routes = routesOf(app).filter((r) => r.key.includes(' /seller'));
-    expect(routes.length).toBe(25); // every one is listed with its permission below
+    expect(routes.length).toBe(28); // every one is listed with its permission below
     expect(sellerRouteProblems(app)).toEqual([]);
     const create = routes.find((r) => r.key === 'POST /seller/application')!;
     expect(create.names.slice(0, 2)).toEqual(['requireAuth', 'requireVerifiedEmail']);
@@ -112,6 +112,9 @@ describe('route table (S1, S2)', () => {
       'DELETE /seller/products/:productId/images/:imageId': row('products.write', drafts),
       'POST /seller/products/:productId/variants': row('products.write', drafts),
       'PATCH /seller/variants/:variantId': row(['products.write', 'prices.write'], drafts),
+      'GET /seller/inventory': row('store.read', null, 'SELLER_READ'),
+      'POST /seller/variants/:variantId/stock-adjustments': row('inventory.adjust', drafts, 'SELLER_STOCK'),
+      'GET /seller/variants/:variantId/stock-movements': row('store.read', null, 'SELLER_READ'),
     });
   });
 

@@ -120,6 +120,8 @@ export const PRODUCT_OPS = {
   parts: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK, ACTIVE: LIVE_WORK },
   /** Model and variant SKUs (Q7b-A) */
   sku: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK },
+  /** Stock adjustments. While waiting for review too (step 4, Q2-A): stock is not something the review looks at */
+  stock: { DRAFT: DRAFT_WORK, REJECTED: DRAFT_WORK, PENDING_REVIEW: LIVE_WORK, ACTIVE: LIVE_WORK },
   submit: { DRAFT: LIVE_WORK, REJECTED: LIVE_WORK },
   withdraw: { PENDING_REVIEW: LIVE_WORK },
   /** M2-A: DRAFT and REJECTED too */
@@ -204,21 +206,24 @@ export function loadStoreProduct(op: ProductOp | null, child?: keyof typeof CHIL
 }
 
 /** The same for /seller/variants/:variantId, whose product comes from the variant */
-export const loadStoreVariant: RequestHandler = async (req, res, next) => {
-  try {
-    const store = storeOf(res);
-    const variantId = String(req.params.variantId);
-    const { rows } = isUuid(variantId)
-      ? await db.execute<ProductRef>(sql`
-          SELECT p.id, p.status FROM product_variants v JOIN products p ON p.id = v.product_id
-          WHERE v.id = ${variantId} AND p.seller_id = ${store.sellerId}`)
-      : { rows: [] };
-    if (!rows[0]) throw AppError.notFound('Variant');
-    assertProductOp('edit', rows[0].status, store.status);
-    res.locals.product = rows[0];
-    next();
-  } catch (err) {
-    next(err);
-  }
-};
-Object.defineProperty(loadStoreVariant, 'name', { value: 'loadStoreVariant' });
+export function loadStoreVariant(op: ProductOp | null): RequestHandler {
+  const handler: RequestHandler = async (req, res, next) => {
+    try {
+      const store = storeOf(res);
+      const variantId = String(req.params.variantId);
+      const { rows } = isUuid(variantId)
+        ? await db.execute<ProductRef>(sql`
+            SELECT p.id, p.status FROM product_variants v JOIN products p ON p.id = v.product_id
+            WHERE v.id = ${variantId} AND p.seller_id = ${store.sellerId}`)
+        : { rows: [] };
+      if (!rows[0]) throw AppError.notFound('Variant');
+      if (op) assertProductOp(op, rows[0].status, store.status);
+      res.locals.product = rows[0];
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+  Object.defineProperty(handler, 'name', { value: 'loadStoreVariant' });
+  return handler;
+}

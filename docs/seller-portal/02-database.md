@@ -77,13 +77,17 @@ inventory_movements                              -- one row per stock change, ne
   note       text (max 200)
   actor_user_id → users (RESTRICT)               -- null for system writes (OPENING backfill, SALE)
   order_id   → orders (RESTRICT)                 -- SALE rows only
-  created_at
+  movement_no integer                            -- 1, 2, 3 per variant: the ledger's order (step 4, Q4-B; migration 0008)
+  request_id uuid                                -- the Idempotency-Key of an adjustment; null for system rows (M3)
+  created_at                                     -- for people to read, never for ordering
+  UNIQUE (variant_id, movement_no), UNIQUE (seller_id, request_id)
   INDEX (variant_id, created_at), INDEX (seller_id, created_at)
   CHECK direction by reason (section 7.3a):
         (reason IN ('OPENING','RESTOCK','RETURNED') AND delta > 0)
      OR (reason IN ('DAMAGED','SALE')               AND delta < 0)
      OR (reason = 'CORRECTION')                     -- delta <> 0 by the CHECK above
   CHECK ((reason = 'SALE') = (order_id IS NOT NULL))
+  trigger inventory_movements_number: BEFORE INSERT → lock the variant FOR UPDATE, then movement_no = highest + 1
   trigger inventory_movements_append_only: BEFORE UPDATE OR DELETE → raise exception (no exceptions)
   trigger inventory_movements_no_truncate: BEFORE TRUNCATE (statement level) → raise exception unless
     the role kova_test_reset exists and current_user is a member of it (see below)

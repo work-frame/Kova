@@ -26,6 +26,8 @@ const defaults = {
   /** Every seller GET (6.7) */
   SELLER_READ: { max: 300, windowSeconds: 60, key: 'user' },
   SELLER_WRITE: { max: 60, windowSeconds: 60, key: 'user' },
+  /** Stock adjustments: a stock count is many small requests (6.7) */
+  SELLER_STOCK: { max: 120, windowSeconds: 60, key: 'user' },
   ADMIN_WRITE: { max: 60, windowSeconds: 60, key: 'user' },
 } satisfies Record<string, LimitPolicy>;
 

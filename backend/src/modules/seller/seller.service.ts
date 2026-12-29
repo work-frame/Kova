@@ -258,7 +258,7 @@ export async function getStore(store: StoreContext) {
     SELECT s.id AS "sellerId", s.store_name AS "storeName", s.slug, s.description, s.logo_url AS "logoUrl",
            s.contact_email AS "contactEmail", s.contact_phone AS "contactPhone", s.business_city AS city,
            s.business_state AS state, s.status, s.status_reason AS "statusReason", s.commission_bps AS "commissionBps",
-           s.sku_prefix AS "skuPrefix", s.approved_at AS "approvedAt",
+           s.sku_prefix AS "skuPrefix", s.low_stock_threshold AS "lowStockThreshold", s.approved_at AS "approvedAt",
            (SELECT count(*)::int FROM seller_members WHERE seller_id = s.id)
              + (SELECT count(*)::int FROM seller_invitations WHERE seller_id = s.id AND accepted_at IS NULL
                   AND revoked_at IS NULL AND expires_at > clock_timestamp()) AS members,
@@ -273,7 +273,7 @@ export async function getStore(store: StoreContext) {
 }
 
 /**
- * PATCH /seller/store (6.1): description, logo, contact email and phone, for OWNER and MANAGER, in PENDING, REJECTED
+ * PATCH /seller/store (6.1): description, logo, contact email and phone, low-stock number, for OWNER and MANAGER, in PENDING, REJECTED
  * and APPROVED stores. The store row is locked FOR UPDATE first, because this transaction updates it. The audit row
  * lists field names only (9.1). An edit that changes nothing writes nothing.
  */
@@ -285,7 +285,7 @@ export async function updateStore(
     const locked = await lockStoreForWrite(tx, store, 'store.profile.write', { statuses: PROFILE_EDIT_STATUSES, storeLock: 'update' });
     await hooks.afterLock?.();
     const [current] = await tx.select().from(s.sellers).where(sql`${s.sellers.id} = ${store.sellerId}`);
-    const fields = (['description', 'logoUrl', 'contactEmail', 'contactPhone'] as const)
+    const fields = (['description', 'logoUrl', 'contactEmail', 'contactPhone', 'lowStockThreshold'] as const)
       .filter((f) => body[f] !== undefined && body[f] !== current[f]);
     if (!fields.length) return locked;
     await tx.update(s.sellers).set({ ...Object.fromEntries(fields.map((f) => [f, body[f]])), updatedAt: sql`clock_timestamp()` })
